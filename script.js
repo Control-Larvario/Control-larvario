@@ -145,8 +145,14 @@ const Demo = (() => {
         if (!admin && d.informes[i].usuario !== su.usuario) return { ok: false, error: "Solo puedes eliminar tus propios informes." };
         if (!admin && Date.now() > limiteEdicion(d.informes[i].registrado)) return { ok: false, error: MSJ_PLAZO_INF };
         d.informes.splice(i, 1); save(d); return { ok: true }; }
+      case "listInspectores": return { ok: true, inspectores: d.inspectores || [] };
     }
     if (!admin) return { ok: false, error: "Solo el administrador puede hacer esto." };
+    switch (a) {
+      case "setInspectores": { const v = validarListaInsp(p.inspectores || []); if (v.error) return { ok: false, error: v.error }; d.inspectores = v.lista; save(d); return { ok: true, inspectores: v.lista }; }
+      case "unificarInspectores": { const mp = mapaDeInsp(d.inspectores || []); let n = 0;
+        (d.informes || []).forEach(i => { const o = mp[claveInsp(i.inspector)]; if (o && o !== i.inspector) { i.inspector = o; n++; } }); save(d); return { ok: true, cambiados: n }; }
+    }
     switch (a) {
       case "listUsers": return { ok: true, usuarios: d.usuarios.map(u => ({ usuario: u.usuario, nombre: u.nombre, dni: u.dni, rol: u.rol, activo: u.activo, creado: fechaPe(u.creado) })) };
       case "createUser": { const u = String(p.usuario || "").trim().toLowerCase();
@@ -199,7 +205,7 @@ let YO = null, REC = [], METAS = [], USERS = [];
 const ST = { calMes: null, calDia: null, jcMes: hoyTxt.slice(0, 7), editId: null, tab: null };
 const CH = {};
 
-const TABS_ADMIN = [["dashboard", "\ud83d\udcca Dashboard"], ["registros", "\ud83d\udcdd Registros"], ["informes", "\ud83d\udcc4 Informes"], ["registrar", "\u2795 Registrar"], ["usuarios", "\ud83d\udc65 Usuarios"], ["metas", "\ud83c\udfaf Metas"], ["importar", "\ud83d\udce5 Importar Excel"]];
+const TABS_ADMIN = [["dashboard", "\ud83d\udcca Dashboard"], ["registros", "\ud83d\udcdd Registros"], ["informes", "\ud83d\udcc4 Informes"], ["inspectores", "\ud83e\uddd1\u200d\ud83d\udd27 Inspectores"], ["registrar", "\u2795 Registrar"], ["usuarios", "\ud83d\udc65 Usuarios"], ["metas", "\ud83c\udfaf Metas"], ["importar", "\ud83d\udce5 Importar Excel"]];
 const TABS_JEFE = [["registrar", "\ud83d\udcdd Registrar y mis registros"], ["informes", "\ud83d\udcc4 Informes de inspectores"]];
 
 async function iniciarDashboard() {
@@ -270,7 +276,7 @@ function ir(t) {
   pintar();
 }
 function pintar() {
-  ({ dashboard: pintarDashboard, registros: pintarRegistrosAdmin, registrar: pintarRegistrar, usuarios: pintarUsuarios, metas: pintarMetas, informes: pintarInformes, importar: () => {} }[ST.tab] || (() => {}))();
+  ({ dashboard: pintarDashboard, registros: pintarRegistrosAdmin, registrar: pintarRegistrar, usuarios: pintarUsuarios, metas: pintarMetas, informes: pintarInformes, inspectores: pintarInspectores, importar: () => {} }[ST.tab] || (() => {}))();
 }
 
 /* ---------------- c\u00e1lculos comunes ---------------- */
@@ -799,7 +805,7 @@ function montarInformes() {
         <label class="w2">Establecimiento de salud (jurisdicci\u00f3n)<input id="iEess" list="dlInfEess" required></label>
         <label>Distrito<input id="iDistrito" list="dlInfDist" required></label>
         <label class="w2">De propiedad del Sr(a)<input id="iProp" placeholder="Propietario de la vivienda"></label>
-        <label class="w2">Inspeccionada por el Inspector Sr(a)<input id="iInsp2" list="dlInfInsp" required></label>
+        <label class="w2">Inspeccionada por el Inspector Sr(a)<input id="iInsp2" list="dlInfInsp" required><small id="iInspAyuda" class="plazo" hidden>Elige al inspector de la lista. Si no aparece, pide al administrador que lo agregue en \u00abInspectores\u00bb.</small></label>
       </div>
       <div class="inf-sec">Se observa</div>
       <ol class="inf-obs" id="iObs"></ol>
@@ -830,6 +836,7 @@ function montarInformes() {
   </div>`;
   const vs = $$(".vista"); const ref = vs[vs.length - 1];
   if (ref) ref.after(sec); else ($("main") || document.body).append(sec);
+  montarInspectores();
 
   CAMPOS_INF.forEach(([k]) => FI[k] = $("#i" + (k === "Insp" ? "Insp2" : k)));
   FI.Usuario = $("#iUsuario");
@@ -850,9 +857,13 @@ function montarInformes() {
   limpiarFormInf(false);
 }
 
-const prepInf = l => (l || []).map(x => Object.assign({}, x, { jefe: normName(x.jefe), mes: String(x.fecha || "").slice(0, 7),
-  observaciones: Array.isArray(x.observaciones) ? x.observaciones : String(x.observaciones || "").split("\n").filter(Boolean) }));
+function prepInf(l) {
+  const out = (l || []).map(x => Object.assign({}, x, { jefe: normName(x.jefe), mes: String(x.fecha || "").slice(0, 7), inspectorEscrito: normName(x.inspectorEscrito || x.inspector),
+    observaciones: Array.isArray(x.observaciones) ? x.observaciones : String(x.observaciones || "").split("\n").filter(Boolean) }));
+  return unificarNombresInsp(out);
+}
 async function cargarInformes() {
+  await cargarInspectores();
   try {
     const r = await api("listInformes");
     SI.error = r.ok ? "" : (r.error || "Error");
@@ -898,6 +909,10 @@ async function guardarInforme(e) {
   const x = leerFormInf();
   if (x.fecha > hoyTxt || x.fechaInsp > hoyTxt) { msg.textContent = "Las fechas no pueden ser posteriores a hoy."; return; }
   const c = limpiarInforme(x); if (!c.ok) { msg.textContent = c.error; return; }
+  { const ofi = oficialInsp(c.o.inspector);
+    if (!ofi && hayListaInsp()) { msg.textContent = "Elige al inspector de la lista. Si no aparece, pide al administrador que lo agregue."; return FI.Insp.focus(); }
+    if (ofi) c.o.inspector = ofi;
+    else { const igual = INF.find(i => !i.pend && claveInsp(i.inspector) === claveInsp(c.o.inspector)); if (igual) c.o.inspector = igual.inspector; } }
   const nuevo = !SI.editId;
   const inf = Object.assign({ id: SI.editId || "", usuario: admin ? FI.Usuario.value : "" }, c.o); if (nuevo) inf.cid = nuevoCid("i");
   const enCola = () => { const u = admin ? USERS.find(z => z.usuario === FI.Usuario.value) : null;
@@ -923,6 +938,7 @@ function editarInforme(id) {
   SI.editId = id; SI.nuevo = false;
   if (YO.rol === "ADMIN") { pintarInformes(); FI.Usuario.value = i.usuario || ""; }
   CAMPOS_INF.forEach(([k, c]) => FI[k].value = i[c] || "");
+  campoInsp(i.inspector);
   $("#iObs").innerHTML = ""; (i.observaciones.length ? i.observaciones : [""]).forEach(o => $("#iObs").append(obsItem(o)));
   $("#iTitulo").textContent = `\u270f\ufe0f Editar informe del ${fechaPe(i.fecha)} \u2014 inspector ${i.inspector}`; $("#iBtn").textContent = "Guardar cambios"; $("#iCancelar").hidden = false;
   $("#iMsg").textContent = "";
@@ -956,6 +972,7 @@ function pintarInformes() {
     FI.Usuario.innerHTML = `<option value="">\u2014 Elige un jefe de brigada \u2014</option>` + js.map(u => `<option value="${esc(u.usuario)}">${esc(u.nombre)}</option>`).join(""); if (js.some(u => u.usuario === v)) FI.Usuario.value = v; }
   const uniq = k => [...new Set(INF.map(i => i[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
   [["dlInfA", "a"], ["dlInfInsp", "inspector"], ["dlInfEess", "establecimiento"], ["dlInfDist", "distrito"]].forEach(([id, k]) => $("#" + id).innerHTML = uniq(k).map(x => `<option value="${esc(x)}">`).join(""));
+  campoInsp();
   if (!admin && !SI.editId && !FI.A.value) FI.A.value = ultimoA();
   const meses = [...new Set(INF.map(i => i.mes).filter(Boolean))].sort().reverse();
   let lista;
@@ -963,7 +980,7 @@ function pintarInformes() {
     opciones($("#iMes"), meses, mesTxt); opciones($("#iJefe"), uniq("jefe")); opciones($("#iInsp"), uniq("inspector")); opciones($("#iFEess"), uniq("establecimiento"));
     const f = { mes: $("#iMes").value, desde: $("#iDesde").value, hasta: $("#iHasta").value, jefe: $("#iJefe").value, insp: $("#iInsp").value, eess: $("#iFEess").value, q: sinTilde($("#iBuscar").value) };
     lista = INF.filter(i => (!f.mes || i.mes === f.mes) && (!f.desde || i.fecha >= f.desde) && (!f.hasta || i.fecha <= f.hasta) && (!f.jefe || i.jefe === f.jefe) && (!f.insp || i.inspector === f.insp) && (!f.eess || i.establecimiento === f.eess) &&
-      (!f.q || sinTilde([numInf(i), i.a, i.de, i.asunto, i.direccion, i.propietario, i.inspector, i.establecimiento, i.distrito, i.jefe, ...i.observaciones].join(" ")).includes(f.q)));
+      (!f.q || sinTilde([numInf(i), i.a, i.de, i.asunto, i.direccion, i.propietario, i.inspector, i.inspectorEscrito, i.establecimiento, i.distrito, i.jefe, ...i.observaciones].join(" ")).includes(f.q)));
     const nObs = lista.reduce((a, i) => a + i.observaciones.length, 0);
     $("#iKpis").innerHTML = [["Informes", fmt(lista.length), "\ud83d\udcc4", "#0e8a9b", "Registrados"], ["Inspectores", fmt(new Set(lista.map(i => i.inspector)).size), "\ud83e\uddd1\u200d\ud83d\udd27", "#e11d48", "Con informe"], ["Jefes de brigada", fmt(new Set(lista.map(i => i.jefe)).size), "\ud83d\udc77", "#4338ca", "Que informaron"], ["Observaciones", fmt(nObs), "\ud83d\udd0e", "#f97316", "En total"]]
       .map(([t, v, ic, c, s]) => `<div class="kpi"><span class="ic" style="background:${c}">${ic}</span><div><div class="t">${t}</div><div class="v">${v}</div><div class="s" style="color:${c}">${s}</div></div></div>`).join("");
@@ -1076,6 +1093,195 @@ function excelInformes() {
     ...l.map(i => [numInf(i), fechaPe(i.fecha), i.a, i.de, i.asunto, fechaPe(i.fechaInsp), i.hora, i.direccion, i.sector, i.mza, i.ov, i.establecimiento, i.distrito, i.propietario, i.inspector, i.observaciones.length, i.observaciones.map((o, n) => `${n + 1}. ${o}`).join("  "), i.jefe])]]], `Informes_inspectores_${hoyTxt.replace(/-/g, "")}.xlsx`);
 }
 
+
+/* =====================================================================
+   INSPECTORES: lista \u00fanica (como una base de datos)
+   - El administrador registra a cada inspector una sola vez.
+   - El jefe de brigada ya no escribe el nombre: lo elige de la lista.
+   - Los nombres que se escribieron distinto (con o sin tilde, espacios,
+     orden de apellidos o con errores) se juntan en un solo inspector.
+   ===================================================================== */
+let INSP = [];          // [{ nombre, activo, alias: [otras formas en que lo escribieron] }]
+let INSP_OK = false;    // el servidor ya tiene la lista de inspectores
+let INSP_ERR = "";
+let MAPA_INSP = {};     // clave -> nombre oficial
+// Clave para comparar nombres: sin tildes, sin signos y sin importar el orden de las palabras
+function claveInsp(s) { return sinTilde(s).replace(/[^A-Z0-9 ]/g, " ").split(" ").filter(Boolean).sort().join(" "); }
+const nTildes = s => (String(s).match(/[^\x00-\x7F]/g) || []).length;
+function mapaDeInsp(lista) { const m = {}; (lista || []).forEach(i => [i.nombre, ...(i.alias || [])].forEach(n => { const k = claveInsp(n); if (k && !m[k]) m[k] = i.nombre; })); return m; }
+function armarMapaInsp() { MAPA_INSP = mapaDeInsp(INSP); }
+function oficialInsp(n) { return MAPA_INSP[claveInsp(n)] || ""; }
+function hayListaInsp() { return INSP_OK && INSP.some(i => i.activo); }
+// Valida la lista completa (la usan la pantalla y el modo demostraci\u00f3n)
+function validarListaInsp(l) {
+  const lista = [], dueno = {};
+  for (const x of l || []) {
+    const nombre = normName(x.nombre); if (!nombre) continue;
+    const k = claveInsp(nombre);
+    if (dueno[k]) return { error: `\u00ab${nombre}\u00bb ya est\u00e1 en la lista como \u00ab${dueno[k]}\u00bb.` };
+    dueno[k] = nombre;
+    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [] });
+  }
+  for (let n = 0; n < lista.length; n++) {
+    const al = (l.find(x => normName(x.nombre) === lista[n].nombre) || {}).alias || [];
+    for (const a0 of (Array.isArray(al) ? al : String(al).split("|"))) {
+      const a = normName(a0), k = claveInsp(a); if (!a || dueno[k] === lista[n].nombre && lista[n].alias.some(z => claveInsp(z) === k)) continue;
+      if (dueno[k] && dueno[k] !== lista[n].nombre) return { error: `\u00ab${a}\u00bb ya corresponde al inspector \u00ab${dueno[k]}\u00bb.` };
+      if (claveInsp(lista[n].nombre) === k) continue;
+      dueno[k] = lista[n].nombre; lista[n].alias.push(a);
+    }
+  }
+  lista.sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  return { lista };
+}
+// Pone a cada informe el nombre oficial del inspector. Si a\u00fan no est\u00e1 en la lista,
+// junta las formas parecidas y usa la m\u00e1s usada (si empatan, la que tiene tildes).
+function unificarNombresInsp(l) {
+  const g = {};
+  l.forEach(i => { const e = i.inspectorEscrito || i.inspector; if (!e || oficialInsp(e)) return; const k = claveInsp(e); g[k] = g[k] || {}; g[k][e] = (g[k][e] || 0) + 1; });
+  const elegido = {}; Object.keys(g).forEach(k => elegido[k] = Object.entries(g[k]).sort((a, b) => b[1] - a[1] || nTildes(b[0]) - nTildes(a[0]) || a[0].localeCompare(b[0], "es"))[0][0]);
+  l.forEach(i => { const e = i.inspectorEscrito || i.inspector; if (!e) return; i.inspectorEscrito = e; i.inspector = oficialInsp(e) || elegido[claveInsp(e)] || e; });
+  return l;
+}
+async function cargarInspectores() {
+  const kc = "ssm_insp";
+  try {
+    const r = await api("listInspectores");
+    INSP_OK = !!r.ok; INSP_ERR = r.ok ? "" : (r.error || "Error");
+    INSP = r.ok ? (validarListaInsp(r.inspectores || []).lista || []) : [];
+    if (r.ok) { try { localStorage.setItem(kc, JSON.stringify(INSP)); } catch (x) {} }
+  } catch (e) {
+    try { INSP = JSON.parse(localStorage.getItem(kc) || "[]"); } catch (x) { INSP = []; }
+    INSP_OK = INSP.length > 0; INSP_ERR = INSP_OK ? "" : "No hay conexi\u00f3n con el servidor";
+  }
+  armarMapaInsp();
+}
+// Campo \u00abInspector\u00bb del formulario: lista desplegable si ya hay lista de inspectores
+function campoInsp(valor) {
+  const lista = hayListaInsp(), el = FI.Insp; if (!el) return;
+  const v = valor != null ? valor : el.value;
+  let f = el;
+  if (lista !== (el.tagName === "SELECT")) {
+    f = document.createElement(lista ? "select" : "input"); f.id = "iInsp2"; f.required = true;
+    if (!lista) { f.setAttribute("list", "dlInfInsp"); f.autocomplete = "off"; }
+    el.replaceWith(f); FI.Insp = f;
+  }
+  if (lista) {
+    const ofi = oficialInsp(v) || normName(v);
+    const nombres = INSP.filter(i => i.activo).map(i => i.nombre);
+    if (ofi && !nombres.includes(ofi)) nombres.push(ofi);
+    nombres.sort((a, b) => a.localeCompare(b, "es"));
+    f.innerHTML = `<option value="">\u2014 Elige al inspector \u2014</option>` + nombres.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+    f.value = ofi && nombres.includes(ofi) ? ofi : "";
+  } else f.value = v;
+  const ay = $("#iInspAyuda"); if (ay) ay.hidden = !lista;
+}
+
+/* ---------- vista del administrador: \u00abInspectores\u00bb ---------- */
+function montarInspectores() {
+  if ($("#v-inspectores")) return;
+  const sec = document.createElement("section"); sec.className = "vista"; sec.id = "v-inspectores"; sec.hidden = true;
+  sec.innerHTML = `
+  <div id="nAviso"></div>
+  <div class="inf-card">
+    <h2>\ud83e\uddd1\u200d\ud83d\udd27 Lista de inspectores</h2>
+    <p class="sub">Cada inspector se registra una sola vez. En el informe, el jefe de brigada lo elige de esta lista (ya no lo escribe), as\u00ed sus informes siempre se suman juntos.</p>
+    <form id="frmInsp" class="inf-form inf-bar" autocomplete="off" style="align-items:flex-end">
+      <label style="flex:1;min-width:240px">Nombres y apellidos del inspector<input id="nNombre" placeholder="Ej.: YOVANY GONZALES ANGULO" required></label>
+      <button class="btn-teal" type="submit">\u2795 Agregar inspector</button>
+      <label style="min-width:200px">Buscar<input id="nBuscar" placeholder="Nombre\u2026"></label>
+    </form>
+    <p class="sub" id="nCuenta" style="margin-top:12px"></p>
+    <div class="tabla" id="tInsp"></div>
+  </div>
+  <div class="inf-card" id="nFueraCard" hidden>
+    <h2>\u26a0\ufe0f Nombres escritos en informes que no est\u00e1n en la lista</h2>
+    <p class="sub">Ya se juntaron los que solo cambian en tildes, espacios u orden de los apellidos. Si es un inspector nuevo, agr\u00e9galo; si es el mismo de la lista pero mal escrito, \u00fanelo.</p>
+    <div class="inf-bar" style="margin:6px 0 10px"><button class="btn-azul" type="button" id="nTodos">\u2795 Agregar todos como inspectores nuevos</button></div>
+    <div class="tabla" id="tFuera"></div>
+  </div>
+  <div class="inf-card">
+    <h2>\ud83d\udee0\ufe0f Corregir los nombres guardados</h2>
+    <p class="sub">En el sistema los informes ya se muestran con el nombre de la lista. Este bot\u00f3n adem\u00e1s cambia el nombre mal escrito por el de la lista dentro de la hoja de Google (INFORMES), para que tambi\u00e9n quede corregido all\u00ed.</p>
+    <div class="inf-bar"><button class="btn-mini" type="button" id="nCorregir">\ud83d\udee0\ufe0f Corregir los nombres en la hoja de Google</button></div>
+  </div>`;
+  $("#v-informes").after(sec);
+  $("#frmInsp").onsubmit = e => { e.preventDefault(); const n = normName($("#nNombre").value); if (!n) return;
+    const ya = oficialInsp(n); if (ya) return toast(`Ya est\u00e1 en la lista como ${ya}`);
+    guardarListaInsp([...INSP, { nombre: n, activo: true, alias: [] }], `Inspector ${n} agregado`, () => $("#nNombre").value = ""); };
+  $("#nBuscar").oninput = pintarInspectores;
+  $("#nTodos").onclick = () => { const f = fueraDeLista(); if (!f.length) return;
+    if (!confirm(`\u00bfAgregar ${f.length} inspector(es) nuevos a la lista?\n\nAntes revisa que no haya nombres mal escritos de un mismo inspector: esos se deben unir.`)) return;
+    guardarListaInsp([...INSP, ...f.map(x => ({ nombre: x.nombre, activo: true, alias: [] }))], `${f.length} inspector(es) agregados`); };
+  $("#nCorregir").onclick = async () => {
+    if (!INSP.length) return toast("Primero arma la lista de inspectores");
+    if (!confirm("\u00bfCambiar en la hoja de Google los nombres mal escritos por el nombre de la lista?")) return;
+    try { const r = await api("unificarInspectores"); if (!r.ok) return toast(r.error);
+      await cargarInformes(); mezclarPendientes(); pintarInspectores(); toast(r.cambiados ? `Se corrigieron ${r.cambiados} informe(s)` : "No hab\u00eda nombres por corregir"); }
+    catch (e) { toast("No hay conexi\u00f3n con el servidor"); }
+  };
+}
+// Inspectores de los informes que no est\u00e1n en la lista (ya juntados)
+function fueraDeLista() {
+  const g = {};
+  INF.forEach(i => { if (!i.inspector || oficialInsp(i.inspector)) return; const x = g[i.inspector] = g[i.inspector] || { nombre: i.inspector, n: 0, formas: new Set(), jefes: new Set() };
+    x.n++; x.formas.add(i.inspectorEscrito || i.inspector); if (i.jefe) x.jefes.add(i.jefe); });
+  return Object.values(g).sort((a, b) => b.n - a.n || a.nombre.localeCompare(b.nombre, "es"));
+}
+async function guardarListaInsp(lista, ok, luego) {
+  const v = validarListaInsp(lista); if (v.error) return toast(v.error);
+  try {
+    const r = await api("setInspectores", { inspectores: v.lista });
+    if (!r.ok) return toast(r.error === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene la lista de inspectores (falta pegar Inspectores.gs)." : r.error);
+    INSP = validarListaInsp(r.inspectores || v.lista).lista; INSP_OK = true; INSP_ERR = ""; armarMapaInsp();
+    INF = unificarNombresInsp(INF);
+    if (luego) luego();
+    pintarInspectores(); toast(ok);
+  } catch (e) { toast("No hay conexi\u00f3n con el servidor"); }
+}
+function pintarInspectores() {
+  if (!$("#v-inspectores")) return;
+  $("#nAviso").innerHTML = INSP_OK ? "" : `<div class="banner err">${INSP_ERR === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene la lista de inspectores. En Apps Script agrega el archivo Inspectores.gs, a\u00f1ade la l\u00ednea indicada en doPost y publica una nueva versi\u00f3n (ver LEEME_INSTALACION.txt). Mientras tanto, los nombres parecidos igual se muestran juntos." : "No se pudo cargar la lista de inspectores: " + esc(INSP_ERR)}</div>`;
+  // informes y formas de escribir de cada inspector
+  const uso = {};
+  INF.forEach(i => { const o = oficialInsp(i.inspector); if (!o) return; const x = uso[o] = uso[o] || { n: 0, formas: new Set(), ult: "" };
+    x.n++; if (i.inspectorEscrito && i.inspectorEscrito !== o) x.formas.add(i.inspectorEscrito); if (String(i.fecha) > x.ult) x.ult = String(i.fecha); });
+  const q = sinTilde($("#nBuscar").value);
+  const l = INSP.filter(i => !q || sinTilde([i.nombre, ...i.alias].join(" ")).includes(q));
+  $("#nCuenta").textContent = `${INSP.length} inspector(es) en la lista \u00b7 ${INSP.filter(i => i.activo).length} activo(s)`;
+  $("#tInsp").innerHTML = l.length ? `<table><thead><tr><th class="izq">Inspector</th><th>Informes</th><th>\u00daltimo informe</th><th class="izq">Otras formas en que lo escribieron</th><th>Estado</th><th></th></tr></thead><tbody>${l.map(i => { const u = uso[i.nombre] || { n: 0, formas: new Set(), ult: "" };
+    const formas = [...new Set([...i.alias, ...u.formas])];
+    return `<tr${i.activo ? "" : ' style="opacity:.6"'}><td class="nom">${esc(i.nombre)}</td><td><b>${u.n}</b></td><td>${fechaPe(u.ult) || "\u2014"}</td>
+      <td class="izq">${formas.length ? formas.map(a => `<span class="tag t-gr" style="margin:2px;display:inline-block">${esc(a)}${i.alias.includes(a) ? ` <a href="#" data-nqa="${esc(i.nombre)}" data-a="${esc(a)}" title="Quitar" style="color:#b91c1c;text-decoration:none">\u2715</a>` : ""}</span>`).join(" ") : "\u2014"}</td>
+      <td>${i.activo ? '<span class="tag" style="background:#dcfce7;color:#166534">Activo</span>' : '<span class="tag t-gr">Inactivo</span>'}</td>
+      <td class="inf-acc"><button class="btn-mini" type="button" data-nren="${esc(i.nombre)}">\u270f\ufe0f Corregir nombre</button><button class="btn-mini" type="button" data-nact="${esc(i.nombre)}">${i.activo ? "Desactivar" : "Activar"}</button>${u.n ? "" : `<button class="btn-mini rojo" type="button" data-ndel="${esc(i.nombre)}">Eliminar</button>`}</td></tr>`; }).join("")}</tbody></table>`
+    : `<div class="vacio">${INSP.length ? "Ning\u00fan inspector coincide con la b\u00fasqueda." : "La lista est\u00e1 vac\u00eda. Agrega a los inspectores arriba o usa \u00abAgregar todos\u00bb con los nombres que ya est\u00e1n en los informes."}</div>`;
+  const busca = n => INSP.map(i => Object.assign({}, i, { alias: [...i.alias] })).map(i => (i._ = i.nombre === n, i));
+  const sinMarca = l => l.map(({ _, ...i }) => i);
+  $$("#tInsp [data-nren]").forEach(b => b.onclick = () => { const viejo = b.dataset.nren;
+    const n = normName(prompt(`Corregir el nombre del inspector:\n(el nombre anterior se guarda para seguir reconociendo sus informes)`, viejo) || ""); if (!n || n === viejo) return;
+    const otro = oficialInsp(n); if (otro && otro !== viejo) return toast(`Ese nombre ya es del inspector ${otro}`);
+    const l2 = busca(viejo); const x = l2.find(i => i._); x.nombre = n; if (claveInsp(n) !== claveInsp(viejo)) x.alias.push(viejo);
+    guardarListaInsp(sinMarca(l2), "Nombre corregido"); });
+  $$("#tInsp [data-nact]").forEach(b => b.onclick = () => { const l2 = busca(b.dataset.nact); const x = l2.find(i => i._); x.activo = !x.activo;
+    guardarListaInsp(sinMarca(l2), x.activo ? "Inspector activado" : "Inspector desactivado (ya no aparece al registrar informes)"); });
+  $$("#tInsp [data-ndel]").forEach(b => b.onclick = () => { if (!confirm(`\u00bfEliminar a ${b.dataset.ndel} de la lista?`)) return;
+    guardarListaInsp(INSP.filter(i => i.nombre !== b.dataset.ndel), "Inspector eliminado de la lista"); });
+  $$("#tInsp [data-nqa]").forEach(b => b.onclick = e => { e.preventDefault(); if (!confirm(`\u00bfQuitar \u00ab${b.dataset.a}\u00bb como otra forma de escribir a ${b.dataset.nqa}?`)) return;
+    const l2 = busca(b.dataset.nqa); const x = l2.find(i => i._); x.alias = x.alias.filter(a => a !== b.dataset.a); guardarListaInsp(sinMarca(l2), "Listo"); });
+  // nombres fuera de la lista
+  const f = fueraDeLista(); $("#nFueraCard").hidden = !f.length;
+  const ops = INSP.filter(i => i.activo).map(i => `<option value="${esc(i.nombre)}">${esc(i.nombre)}</option>`).join("");
+  $("#tFuera").innerHTML = f.length ? `<table><thead><tr><th class="izq">Nombre escrito</th><th>Informes</th><th class="izq">Jefes de brigada que lo escribieron</th><th class="izq">\u00bfEs alguien de la lista?</th><th></th></tr></thead><tbody>${f.map((x, n) => `<tr>
+      <td class="nom">${esc(x.nombre)}${x.formas.size > 1 ? `<br><small class="plazo">Escrito de ${x.formas.size} formas: ${[...x.formas].map(esc).join(" \u00b7 ")}</small>` : ""}</td><td><b>${x.n}</b></td><td class="izq">${[...x.jefes].map(esc).join(", ")}</td>
+      <td class="izq">${ops ? `<div class="inf-bar" style="margin:0"><select data-nsel="${n}" style="font:inherit;padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px;max-width:260px"><option value="">\u2014 Elige \u2014</option>${ops}</select><button class="btn-mini" type="button" data-nunir="${n}">\ud83d\udd17 Unir</button></div>` : '<small class="plazo">Primero agrega inspectores a la lista</small>'}</td>
+      <td class="inf-acc"><button class="btn-teal" type="button" data-nnuevo="${n}">\u2795 Agregar como nuevo</button></td></tr>`).join("")}</tbody></table>` : "";
+  $$("#tFuera [data-nnuevo]").forEach(b => b.onclick = () => { const x = f[+b.dataset.nnuevo]; guardarListaInsp([...INSP, { nombre: x.nombre, activo: true, alias: [] }], `Inspector ${x.nombre} agregado`); });
+  $$("#tFuera [data-nunir]").forEach(b => b.onclick = () => { const x = f[+b.dataset.nunir], dest = $(`#tFuera [data-nsel="${b.dataset.nunir}"]`).value;
+    if (!dest) return toast("Elige a qu\u00e9 inspector de la lista corresponde");
+    if (!confirm(`\u00bf\u00ab${x.nombre}\u00bb es el mismo inspector \u00ab${dest}\u00bb?\n\nSus ${x.n} informe(s) se sumar\u00e1n a ${dest}.`)) return;
+    const l2 = busca(dest); l2.find(i => i._).alias.push(...x.formas); guardarListaInsp(sinMarca(l2), `${x.nombre} se uni\u00f3 a ${dest}`); });
+}
 
 /* =====================================================================
    TRABAJO SIN SE\u00d1AL: cola de env\u00edos guardada en el celular

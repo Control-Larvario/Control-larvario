@@ -42,3 +42,19 @@ MODO DEMOSTRACIÓN
 SI CAMBIAS Codigo.gs
   Implementar > Gestionar implementaciones > Editar (lápiz) > Versión: Nueva versión > Implementar.
   Así la URL /exec se mantiene.
+
+LISTA DE INSPECTORES (para que no se dupliquen los nombres)
+  1. Antes de cambiar nada, guarda una copia de tu codigo actual:
+     en Apps Script selecciona todo Codigo.gs, copialo y pegalo en un bloc de notas.
+  2. Borra todo Codigo.gs y pega el nuevo Codigo.gs completo (ya trae informes e inspectores).
+     Si antes creaste un archivo "Inspectores", eliminalo (ya va dentro de Codigo.gs).
+  3. Elige la funcion "instalar" y pulsa Ejecutar. Se crea la hoja INSPECTORES.
+     La hoja INFORMES se conserva: el codigo la lee por el nombre de sus columnas.
+  4. Implementar > Gestionar implementaciones > Editar > Nueva version > Implementar.
+  5. Reemplaza script.js en GitHub (ya trae tu URL en API_URL).
+  6. Entra como admin > pestana "Inspectores":
+     - "Agregar todos" o "Agregar como nuevo" para armar la lista.
+     - Si un nombre esta mal escrito (ej. YOBANY por YOVANY), eligelo en
+       "Es alguien de la lista?" y pulsa "Unir".
+     - "Corregir los nombres en la hoja de Google" deja corregida la hoja INFORMES.
+  Desde ahi, el jefe de brigada elige al inspector de la lista (ya no lo escribe).
