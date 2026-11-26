@@ -214,7 +214,7 @@ let YO = null, REC = [], METAS = [], USERS = [];
 const ST = { calMes: null, calDia: null, jcMes: hoyTxt.slice(0, 7), editId: null, tab: null };
 const CH = {};
 
-const TABS_ADMIN = [["dashboard", "\ud83d\udcca Dashboard"], ["registros", "\ud83d\udcdd Registros"], ["informes", "\ud83d\udcc4 Informes"], ["inspectores", "\ud83e\uddd1\u200d\ud83d\udd27 Inspectores"], ["registrar", "\u2795 Registrar"], ["usuarios", "\ud83d\udc65 Usuarios"], ["metas", "\ud83c\udfaf Metas"], ["importar", "\ud83d\udce5 Importar Excel"]];
+const TABS_ADMIN = [["dashboard", "\ud83d\udcca Dashboard"], ["registros", "\ud83d\udcdd Registros"], ["informes", "\ud83d\udcc4 Informes"], ["inspectores", "\ud83d\udc77 Personal"], ["registrar", "\u2795 Registrar"], ["usuarios", "\ud83d\udc65 Usuarios"], ["metas", "\ud83c\udfaf Metas"], ["importar", "\ud83d\udce5 Importar Excel"]];
 const TABS_JEFE = [["registrar", "\ud83d\udcdd Registrar y mis registros"], ["informes", "\ud83d\udcc4 Informes de inspectores"]];
 
 async function iniciarDashboard() {
@@ -691,7 +691,10 @@ async function importar() {
 let INF = [];
 // Cargo que va debajo de la firma del informe (Jefe de brigada o Monitor)
 function cargoInf(i) { const u = (USERS || []).find(x => x.usuario === i.usuario) || (YO && YO.usuario === i.usuario ? YO : null); return u && u.rol === "MONITOR" ? "Monitor" : "Jefe de brigada"; }
-const SI = { editId: null, nuevo: false, error: "", lista: [] };
+const SI = { editId: null, nuevo: false, error: "", lista: [], lim: 25, limJF: 20, sub: "lista" };
+try { SI.sub = localStorage.getItem("ssm_sub_inf") || "lista"; } catch (e) {}
+const SUBS_INF = [["lista", "\ud83d\udcc4 Informes registrados"], ["insp", "\ud83d\udc77 Por inspector"], ["imp", "\ud83d\udda8\ufe0f Imprimir por jefe y fecha"]];
+function irSubInf(k) { SI.sub = SUBS_INF.some(x => x[0] === k) ? k : "lista"; try { localStorage.setItem("ssm_sub_inf", SI.sub); } catch (e) {} pintarInformes(); }
 const FI = {};
 const CAMPOS_INF = [["A", "a"], ["De", "de"], ["Asunto", "asunto"], ["Fecha", "fecha"], ["FechaInsp", "fechaInsp"], ["Hora", "hora"], ["Direccion", "direccion"], ["Sector", "sector"], ["Mza", "mza"], ["Ov", "ov"], ["Eess", "establecimiento"], ["Distrito", "distrito"], ["Prop", "propietario"], ["Insp", "inspector"]];
 const numInf = i => i && i.numero ? `${i.numero}-${CONFIG.INF_SIGLA}` : "S/N";
@@ -772,6 +775,17 @@ const INF_CSS = `
 .inf-papel{background:#fff;padding:26px 30px;max-width:780px;margin:0 auto;border:1px solid #e2e8f0;box-shadow:0 2px 12px rgba(0,0,0,.08)}
 .inf-dlgbar{display:flex;gap:8px;justify-content:flex-end;padding:10px 4px}
 #tInformes td.obs{max-width:280px;text-align:left}
+.inf-off{display:none!important}
+#infAdminBar .inf-bar button,#iFilJefe button,.inf-mas button{width:auto;flex:0 0 auto}
+.inf-mas{display:flex;gap:8px;justify-content:center;margin-top:10px}
+#tInformes .inf-acc button{padding:4px 7px}
+.per-nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px;padding:6px;background:#fff;border-radius:12px;box-shadow:0 2px 10px rgba(15,23,42,.07)}
+.per-nav button{border:0;background:transparent;font:inherit;font-size:.86rem;font-weight:600;color:#334155;padding:9px 14px;border-radius:9px;cursor:pointer;width:auto}
+.per-nav button:hover{background:#f0fdfa}
+.per-nav button.on{background:#0e8a9b;color:#fff}
+.per-nav .bd{display:inline-block;min-width:18px;text-align:center;background:#e0f2fe;color:#075985;border-radius:10px;padding:0 6px;font-size:.72rem;margin-left:5px}
+.per-nav button.on .bd{background:#fff}
+.per-nav .bd:empty{display:none}
 ${IH_CSS}`;
 
 /* ---------- monta la vista dentro de dashboard.html (no hay que editar el HTML) ---------- */
@@ -803,6 +817,7 @@ function montarInformes() {
     <div class="inf-kpis" id="iKpis"></div>
   </div>
 
+  <nav class="per-nav" id="infNav" hidden>${SUBS_INF.map(([k, t]) => `<button type="button" data-isub="${k}">${t}<span class="bd" data-ibd="${k}"></span></button>`).join("")}</nav>
   <div class="inf-card" id="infFormCard">
     <h2 id="iTitulo">\ud83d\udcdd Registrar informe</h2>
     <p class="sub">Llena los datos en el mismo orden del formato f\u00edsico \u00abInforme de actividades de vigilancia y control vectorial \u2013 arbovirosis\u00bb.</p>
@@ -845,12 +860,14 @@ function montarInformes() {
     <h2>\ud83d\udc77 Informes por inspector</h2>
     <p class="sub">Seg\u00fan los filtros del reporte.</p>
     <div class="tabla" id="tInfInsp"></div>
-    <h2 style="margin:18px 0 4px">\ud83d\udda8\ufe0f Imprimir por jefe de brigada y fecha</h2>
+  </div>
+  <div class="inf-card" id="infImpCard" hidden>
+    <h2>\ud83d\udda8\ufe0f Imprimir por jefe de brigada y fecha</h2>
     <p class="sub">Cada fila junta los informes de un jefe de brigada en una fecha; se imprimen 2 por hoja A4 (dos A5 horizontales). \u2705 = ya descargado o impreso en esta PC.</p>
     <div class="tabla" id="tInfJF"></div>
   </div>
 
-  <div class="inf-card">
+  <div class="inf-card" id="infListCard">
     <div class="inf-bar" style="margin:0 0 6px;justify-content:space-between"><h2 id="iListaTit">Mis informes</h2><div id="iFilJefe" class="inf-bar" style="margin:0;align-items:flex-end"><label style="display:flex;flex-direction:column;gap:4px;font-size:.8rem;font-weight:600;color:#334155">Mes<select id="iMesJ" style="font:inherit;font-weight:400;padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px"></select></label><label style="display:flex;flex-direction:column;gap:4px;font-size:.8rem;font-weight:600;color:#334155">D\u00eda del informe<input type="date" id="iDiaJ" style="font:inherit;font-weight:400;padding:6px 9px;border:1px solid #cbd5e1;border-radius:8px"></label><button class="btn-azul" type="button" id="iPrintJ" title="Imprime los informes de la lista, 2 por hoja A4">\ud83d\udda8\ufe0f Imprimir la lista (2 por hoja)</button></div></div>
     <p class="sub" id="iCuenta"></p>
     <div class="tabla" id="tInformes"></div>
@@ -866,9 +883,10 @@ function montarInformes() {
   $("#iVista").onclick = () => verInforme(Object.assign(leerFormInf(), { jefe: FI.De.value }), true);
   $("#iCancelar").onclick = () => { SI.nuevo = false; limpiarFormInf(false); pintarInformes(); };
   FI.Usuario.onchange = () => { const u = USERS.find(x => x.usuario === FI.Usuario.value); if (u) FI.De.value = normName(u.nombre); campoInsp(); };
-  ["iMes", "iDesde", "iHasta", "iJefe", "iInsp", "iFEess", "iMesJ", "iDiaJ"].forEach(id => $("#" + id).onchange = () => {
+  ["iMes", "iDesde", "iHasta", "iJefe", "iInsp", "iFEess", "iMesJ", "iDiaJ"].forEach(id => $("#" + id).onchange = () => { SI.lim = 25; SI.limJF = 20;
     if (id === "iMes") { $("#iDesde").value = ""; $("#iHasta").value = ""; } if (id === "iDesde" || id === "iHasta") $("#iMes").value = ""; if (id === "iMesJ") $("#iDiaJ").value = ""; if (id === "iDiaJ") $("#iMesJ").value = ""; pintarInformes(); });
-  $("#iBuscar").oninput = pintarInformes;
+  $("#iBuscar").oninput = () => { SI.lim = 25; SI.limJF = 20; pintarInformes(); };
+  $$("#infNav [data-isub]").forEach(b => b.onclick = () => irSubInf(b.dataset.isub));
   $("#iLimpiarFil").onclick = () => { ["iMes", "iDesde", "iHasta", "iJefe", "iInsp", "iFEess", "iBuscar"].forEach(id => $("#" + id).value = ""); pintarInformes(); };
   $("#iNuevo").onclick = () => { SI.nuevo = true; limpiarFormInf(false); pintarInformes(); $("#infFormCard").scrollIntoView({ behavior: "smooth" }); };
   $("#iPrintAll").onclick = () => SI.lista.length ? imprimirInformes(ordenInf(SI.lista)) : toast("No hay informes con estos filtros");
@@ -993,7 +1011,10 @@ function pintarInformes() {
   if (!$("#v-informes") || !YO) return;
   const admin = YO.rol === "ADMIN";
   $("#iAviso").innerHTML = SI.error ? `<div class="banner err">${SI.error === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene el m\u00f3dulo de informes. Pega el nuevo Codigo.gs en Apps Script, ejecuta \u00abinstalar\u00bb y publica una nueva versi\u00f3n." : "No se pudieron cargar los informes: " + esc(SI.error)}</div>` : "";
-  $("#infAdminBar").hidden = !admin; $("#infResumen").hidden = !admin; $("#iFilJefe").style.display = admin ? "none" : "";
+  $("#infAdminBar").hidden = !admin; $("#infResumen").hidden = !admin; $("#infImpCard").hidden = !admin; $("#infNav").hidden = !admin;
+  if (admin) { $("#infListCard").classList.toggle("inf-off", SI.sub !== "lista"); $("#infResumen").classList.toggle("inf-off", SI.sub !== "insp"); $("#infImpCard").classList.toggle("inf-off", SI.sub !== "imp");
+    $$("#infNav [data-isub]").forEach(b => b.classList.toggle("on", b.dataset.isub === SI.sub)); }
+  else $("#infListCard").classList.remove("inf-off"); $("#iFilJefe").style.display = admin ? "none" : "";
   $("#infFormCard").hidden = admin && !SI.nuevo && !SI.editId;
   $("#iLblJefe").hidden = !admin;
   if (admin) { const v = FI.Usuario.value; const js = USERS.filter(u => u.rol !== "ADMIN" && u.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
@@ -1017,9 +1038,13 @@ function pintarInformes() {
       return `<tr><td class="nom">${esc(k)}</td><td><b>${rs.length}</b></td><td>${rs.reduce((a, i) => a + i.observaciones.length, 0)}</td><td class="izq">${[...new Set(rs.map(i => i.jefe))].map(esc).join(", ")}</td><td>${fechaPe(rs.map(i => i.fecha).sort().pop())}</td><td><button class="btn-mini" type="button" data-finsp="${esc(k)}">Ver sus informes</button></td></tr>`; }).join("")}</tbody></table>` : `<div class="vacio">Sin informes con estos filtros.</div>`;
     $$("#tInfInsp [data-finsp]").forEach(b => b.onclick = () => { $("#iInsp").value = b.dataset.finsp; pintarInformes(); $("#tInformes").scrollIntoView({ behavior: "smooth" }); });
     const stI = impresos(); SI.grupos = gruposJF(lista.filter(i => !i.pend));
-    $("#tInfJF").innerHTML = SI.grupos.length ? `<table><thead><tr><th>Fecha del informe</th><th class="izq">Jefe de brigada</th><th>Informes</th><th>N\u00b0 de informes</th><th>Hojas A4</th><th>Estado</th><th></th></tr></thead><tbody>${SI.grupos.map((gr, n) => { const hechos = gr.items.filter(i => stI.has(i.id)).length, todos = hechos === gr.items.length;
+    $("#tInfJF").innerHTML = SI.grupos.length ? `<table><thead><tr><th>Fecha del informe</th><th class="izq">Jefe de brigada</th><th>Informes</th><th>N\u00b0 de informes</th><th>Hojas A4</th><th>Estado</th><th></th></tr></thead><tbody>${SI.grupos.slice(0, SI.limJF).map((gr, n) => { const hechos = gr.items.filter(i => stI.has(i.id)).length, todos = hechos === gr.items.length;
       const est = todos ? '<span class="tag" style="background:#dcfce7;color:#166534">\u2705 Descargado</span>' : hechos ? `<span class="tag t-am">${hechos} de ${gr.items.length}</span>` : '<span class="tag t-gr">Pendiente</span>';
       return `<tr${todos ? ' style="background:#f0fdf4"' : ""}><td>${fechaPe(gr.fecha)}</td><td class="nom">${esc(gr.jefe)}</td><td><b>${gr.items.length}</b></td><td><small class="plazo">${gr.items.map(i => esc(numInf(i))).join("<br>")}</small></td><td>${Math.ceil(gr.items.length / 2)}</td><td>${est}</td><td><button class="btn-mini" type="button" data-jfprt="${n}">\ud83d\udda8\ufe0f Imprimir</button>${hechos ? `<br><button class="btn-mini" type="button" data-jfdes="${n}" title="Quitar la marca de descargado">Desmarcar</button>` : ""}</td></tr>`; }).join("")}</tbody></table>` : `<div class="vacio">Sin informes con estos filtros.</div>`;
+    if (SI.grupos.length > SI.limJF) $("#tInfJF").insertAdjacentHTML("beforeend", `<div class="inf-mas"><button class="btn-mini" type="button" data-jfmas>Mostrar 20 m\u00e1s (quedan ${SI.grupos.length - SI.limJF})</button><button class="btn-mini" type="button" data-jftodo>Mostrar todos</button></div>`);
+    { const m = $("#tInfJF [data-jfmas]"); if (m) { m.onclick = () => { SI.limJF += 20; pintarInformes(); }; $("#tInfJF [data-jftodo]").onclick = () => { SI.limJF = 1e9; pintarInformes(); }; } }
+    { const pend = SI.grupos.filter(g => g.items.some(i => !stI.has(i.id))).length, bd = (k, v) => { const e = $(`#infNav [data-ibd="${k}"]`); if (e) e.textContent = v || ""; };
+      bd("lista", lista.length); bd("insp", ki.length); bd("imp", pend); }
     $$("#tInfJF [data-jfprt]").forEach(b => b.onclick = () => imprimirInformes(SI.grupos[+b.dataset.jfprt].items));
     $$("#tInfJF [data-jfdes]").forEach(b => b.onclick = () => { marcarImpresos(SI.grupos[+b.dataset.jfdes].items.map(i => i.id), true); pintarInformes(); });
   } else {
@@ -1030,7 +1055,8 @@ function pintarInformes() {
   SI.lista = lista;
   $("#iListaTit").textContent = admin ? "Informes registrados" : "Mis informes";
   $("#iCuenta").textContent = `${lista.length} informe${lista.length === 1 ? "" : "s"} \u00b7 ${new Set(lista.map(i => i.inspector)).size} inspector(es)`;
-  $("#tInformes").innerHTML = tablaInformes(lista, admin);
+  $("#tInformes").innerHTML = tablaInformes(lista.slice(0, SI.lim), admin) + (lista.length > SI.lim ? `<div class="inf-mas"><button class="btn-mini" type="button" data-imas>Mostrar 25 m\u00e1s (quedan ${lista.length - SI.lim})</button><button class="btn-mini" type="button" data-itodo>Mostrar todos</button></div>` : "");
+  { const m = $("#tInformes [data-imas]"); if (m) { m.onclick = () => { SI.lim += 25; pintarInformes(); }; $("#tInformes [data-itodo]").onclick = () => { SI.lim = 1e9; pintarInformes(); }; } }
   $$("#tInformes [data-iver]").forEach(b => b.onclick = () => verInforme(INF.find(i => i.id === b.dataset.iver)));
   $$("#tInformes [data-iprt]").forEach(b => b.onclick = () => imprimirInformes([INF.find(i => i.id === b.dataset.iprt)]));
   $$("#tInformes [data-ied]").forEach(b => b.onclick = () => editarInforme(b.dataset.ied));
@@ -1039,8 +1065,8 @@ function pintarInformes() {
 function tablaInformes(l, admin) {
   if (!l.length) return `<div class="vacio">${admin ? "No hay informes con estos filtros." : "A\u00fan no registras informes. Llena el formulario de arriba."}</div>`;
   const ahora = Date.now();
-  const acc = i => { if (i.pend) return `<span class="tag ${i.err ? "t-ro" : "t-am"}" title="${esc(i.err || "Se enviar\u00e1 cuando haya se\u00f1al")}">${i.err ? "\u274c No se pudo enviar" : "\u23f3 Por enviar"}</span>`; let h = `<button class="btn-mini" type="button" data-iver="${esc(i.id)}">\ud83d\udc41\ufe0f Ver</button><button class="btn-mini" type="button" data-iprt="${esc(i.id)}">\ud83d\udda8\ufe0f Imprimir</button>`;
-    if (admin) return h + `<br><button class="btn-mini" type="button" data-ied="${esc(i.id)}">Editar</button><button class="btn-mini rojo" type="button" data-idel="${esc(i.id)}">Eliminar</button>`;
+  const acc = i => { if (i.pend) return `<span class="tag ${i.err ? "t-ro" : "t-am"}" title="${esc(i.err || "Se enviar\u00e1 cuando haya se\u00f1al")}">${i.err ? "\u274c No se pudo enviar" : "\u23f3 Por enviar"}</span>`; let h = `<button class="btn-mini" type="button" data-iver="${esc(i.id)}" title="Ver el informe">\ud83d\udc41\ufe0f Ver</button><button class="btn-mini" type="button" data-iprt="${esc(i.id)}" title="Imprimir">\ud83d\udda8\ufe0f</button>`;
+    if (admin) return h + `<button class="btn-mini" type="button" data-ied="${esc(i.id)}" title="Editar">\u270f\ufe0f</button><button class="btn-mini rojo" type="button" data-idel="${esc(i.id)}" title="Eliminar">\ud83d\uddd1\ufe0f</button>`;
     const lim = limiteEdicion(i.registrado);
     return h + (ahora <= lim ? `<br><button class="btn-mini" type="button" data-ied="${esc(i.id)}">Editar</button><button class="btn-mini rojo" type="button" data-idel="${esc(i.id)}">Eliminar</button><br><small class="plazo">Hasta ${fechaHora(lim)}</small>` : `<br><span class="tag t-gr" title="Pasaron las 24 horas h\u00e1biles para editar">\ud83d\udd12 Cerrado</span>`); };
   const impSet = impresos();
@@ -1170,7 +1196,7 @@ function validarListaInsp(l) {
     const k = claveInsp(nombre);
     if (dueno[k]) return { error: `\u00ab${nombre}\u00bb ya est\u00e1 en la lista como \u00ab${dueno[k]}\u00bb.` };
     dueno[k] = nombre;
-    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [], agregadoPor: normName(x.agregadoPor), rol: normName(x.rol) || "INSPECTOR", brigada: normName(x.brigada), fechaRetiro: /^\d{4}-\d{2}-\d{2}$/.test(String(x.fechaRetiro || "")) ? x.fechaRetiro : "", motivoRetiro: String(x.motivoRetiro || "").trim() });
+    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [], agregadoPor: normName(x.agregadoPor), rol: normName(x.rol) || "INSPECTOR", brigada: normName(x.brigada), fechaRetiro: /^\d{4}-\d{2}-\d{2}$/.test(String(x.fechaRetiro || "")) ? x.fechaRetiro : "", motivoRetiro: String(x.motivoRetiro || "").trim(), fechaInicio: /^\d{4}-\d{2}-\d{2}$/.test(String(x.fechaInicio || "")) ? x.fechaInicio : "" });
   }
   for (let n = 0; n < lista.length; n++) {
     const al = (l.find(x => normName(x.nombre) === lista[n].nombre) || {}).alias || [];
@@ -1241,13 +1267,15 @@ function montarInspectores() {
   sec.innerHTML = `
   <div id="nAviso"></div>
   <div class="inf-card">
-    <h2>\ud83e\uddd1\u200d\ud83d\udd27 Lista de inspectores</h2>
-    <p class="sub">Cada inspector se registra una sola vez. En el informe, el jefe de brigada lo elige de esta lista (ya no lo escribe), as\u00ed sus informes siempre se suman juntos.</p>
+    <h2>\ud83d\uddc2\ufe0f Todo el personal (base de datos)</h2>
+    <p class="sub">Cada persona se registra una sola vez. Aqu\u00ed corriges nombres mal escritos, ves con qu\u00e9 otras formas la escribieron y unes duplicados (\u00abEs el mismo que\u2026\u00bb). En el informe, el jefe la elige de esta lista, as\u00ed sus informes siempre se suman juntos.</p>
     <form id="frmInsp" class="inf-form inf-bar" autocomplete="off" style="align-items:flex-end">
-      <label style="flex:1;min-width:240px">Nombres y apellidos del inspector<input id="nNombre" placeholder="Ej.: YOVANY GONZALES ANGULO" required></label>
-      <button class="btn-teal" type="submit">\u2795 Agregar inspector</button>
-      <label style="min-width:200px">Buscar<input id="nBuscar" placeholder="Nombre\u2026"></label>
+      <label style="flex:1;min-width:240px">Nombres y apellidos<input id="nNombre" placeholder="Ej.: YOVANY GONZALES ANGULO" required></label>
+      <label style="min-width:150px">Rol<select id="nRol"></select></label>
+      <label style="min-width:170px">Inicio de producci\u00f3n<input type="date" id="nIni" required></label>
+      <button class="btn-teal" type="submit" style="width:auto">\u2795 Agregar persona</button>
     </form>
+    <div class="inf-fil" style="max-width:380px;margin-top:10px"><label>\ud83d\udd0e Buscar<input id="nBuscar" placeholder="Nombre\u2026"></label></div>
     <p class="sub" id="nCuenta" style="margin-top:12px"></p>
     <div class="tabla" id="tInsp"></div>
   </div>
@@ -1266,7 +1294,9 @@ function montarInspectores() {
   montarBrigadas();
   $("#frmInsp").onsubmit = e => { e.preventDefault(); const n = normName($("#nNombre").value); if (!n) return;
     const ya = oficialInsp(n); if (ya) return toast(`Ya est\u00e1 en la lista como ${ya}`);
-    guardarListaInsp([...INSP, { nombre: n, activo: true, alias: [] }], `Inspector ${n} agregado`, () => $("#nNombre").value = ""); };
+    const rol = $("#nRol").value || "INSPECTOR", ini = $("#nIni").value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(ini)) return toast("Escribe la fecha de inicio de producci\u00f3n");
+    guardarListaInsp([...INSP, { nombre: n, activo: true, alias: [], rol, brigada: "", fechaInicio: ini }], `${n} agregado (${esJefeRol(rol) ? "jefe de brigada" : rolTxt(rol).toLowerCase()}, inicio ${fechaPe(ini)})`, () => { $("#nNombre").value = ""; $("#nIni").value = hoyTxt; }); };
   $("#nBuscar").oninput = pintarInspectores;
   $("#nTodos").onclick = () => { const f = fueraDeLista(); if (!f.length) return;
     if (!confirm(`\u00bfAgregar ${f.length} inspector(es) nuevos a la lista?\n\nAntes revisa que no haya nombres mal escritos de un mismo inspector: esos se deben unir.`)) return;
@@ -1309,10 +1339,10 @@ function pintarInspectores() {
     x.n++; if (i.inspectorEscrito && i.inspectorEscrito !== o) x.formas.add(i.inspectorEscrito); if (String(i.fecha) > x.ult) x.ult = String(i.fecha); });
   const q = sinTilde($("#nBuscar").value);
   const l = INSP.filter(i => !q || sinTilde([i.nombre, ...i.alias].join(" ")).includes(q));
-  $("#nCuenta").textContent = `${INSP.length} inspector(es) en la lista \u00b7 ${INSP.filter(i => i.activo).length} activo(s)`;
-  $("#tInsp").innerHTML = l.length ? `<table><thead><tr><th class="izq">Inspector</th><th>Informes</th><th>\u00daltimo informe</th><th class="izq">Otras formas en que lo escribieron</th><th>Estado</th><th></th></tr></thead><tbody>${l.map(i => { const u = uso[i.nombre] || { n: 0, formas: new Set(), ult: "" };
+  $("#nCuenta").textContent = `${INSP.length} persona(s) en la lista \u00b7 ${INSP.filter(i => i.activo).length} activa(s)`;
+  $("#tInsp").innerHTML = l.length ? `<table><thead><tr><th class="izq">Nombre</th><th>Inicio de producci\u00f3n</th><th>Informes</th><th>\u00daltimo informe</th><th class="izq">Otras formas en que lo escribieron</th><th>Estado</th><th></th></tr></thead><tbody>${l.map(i => { const u = uso[i.nombre] || { n: 0, formas: new Set(), ult: "" };
     const formas = [...new Set([...i.alias, ...u.formas])];
-    return `<tr${i.activo ? "" : ' style="opacity:.6"'}><td class="nom">${esc(i.nombre)}<br><small class="plazo">${rolTxt(i.rol)}${i.brigada ? " \u00b7 Brigada de " + esc(i.brigada) : " \u00b7 Sin brigada"}</small>${i.agregadoPor ? `<br><small class="plazo" title="Lo escribi\u00f3 un jefe de brigada al registrar un informe">\u270d\ufe0f Agregado por ${esc(i.agregadoPor)}</small>` : ""}</td><td><b>${u.n}</b></td><td>${fechaPe(u.ult) || "\u2014"}</td>
+    return `<tr${i.activo ? "" : ' style="opacity:.6"'}><td class="nom">${esc(i.nombre)}<br><small class="plazo">${esJefeRol(i.rol) ? "Jefe de brigada" : rolTxt(i.rol)}${esBrig(i.rol) ? (i.brigada ? " \u00b7 Brigada de " + esc(i.brigada) : " \u00b7 Sin brigada") : ""}</small>${i.agregadoPor ? `<br><small class="plazo" title="Lo escribi\u00f3 un jefe de brigada al registrar un informe">\u270d\ufe0f Agregado por ${esc(i.agregadoPor)}</small>` : ""}</td><td><input type="date" data-nini="${esc(i.nombre)}" value="${esc(i.fechaInicio || "")}" max="${hoyTxt}" title="Fecha de inicio de producci\u00f3n" style="font:inherit;font-size:.8rem;padding:4px 6px;border:1px solid ${i.fechaInicio ? "#cbd5e1" : "#f59e0b"};border-radius:7px;background:${i.fechaInicio ? "#fff" : "#fffbeb"}"></td><td><b>${u.n}</b></td><td>${fechaPe(u.ult) || "\u2014"}</td>
       <td class="izq">${formas.length ? formas.map(a => `<span class="tag t-gr" style="margin:2px;display:inline-block">${esc(a)}${i.alias.includes(a) ? ` <a href="#" data-nqa="${esc(i.nombre)}" data-a="${esc(a)}" title="Quitar" style="color:#b91c1c;text-decoration:none">\u2715</a>` : ""}</span>`).join(" ") : "\u2014"}</td>
       <td>${i.activo ? '<span class="tag" style="background:#dcfce7;color:#166534">Activo</span>' : '<span class="tag t-gr">Inactivo</span>'}</td>
       <td class="inf-acc"><button class="btn-mini" type="button" data-nren="${esc(i.nombre)}">\u270f\ufe0f Corregir nombre</button><button class="btn-mini" type="button" data-nact="${esc(i.nombre)}">${i.activo ? "\ud83d\udeab Cortar contrato" : "\u21a9\ufe0f Reincorporar"}</button>${u.n ? "" : `<button class="btn-mini rojo" type="button" data-ndel="${esc(i.nombre)}">Eliminar</button>`}<br><select data-nuc="${esc(i.nombre)}" title="Si es el mismo inspector escrito de otra forma" style="font:inherit;font-size:.78rem;padding:4px 6px;border:1px solid #cbd5e1;border-radius:7px;margin-top:3px;max-width:220px"><option value="">\ud83d\udd17 Es el mismo que\u2026</option>${INSP.filter(o => o.nombre !== i.nombre).map(o => `<option value="${esc(o.nombre)}">${esc(o.nombre)}</option>`).join("")}</select></td></tr>`; }).join("")}</tbody></table>`
@@ -1327,6 +1357,8 @@ function pintarInspectores() {
   $$("#tInsp [data-nact]").forEach(b => b.onclick = () => { const x = INSP.find(i => i.nombre === b.dataset.nact); if (!x) return; if (x.activo) darDeBaja(x.nombre); else reincorporar(x.nombre); });
   $$("#tInsp [data-ndel]").forEach(b => b.onclick = () => { if (!confirm(`\u00bfEliminar a ${b.dataset.ndel} de la lista?`)) return;
     guardarListaInsp(INSP.filter(i => i.nombre !== b.dataset.ndel), "Inspector eliminado de la lista"); });
+  $$("#tInsp [data-nini]").forEach(inp => inp.onchange = () => { const v = inp.value; cambiarInsp(inp.dataset.nini, x => x.fechaInicio = v, v ? `Inicio de producci\u00f3n: ${fechaPe(v)}` : "Fecha de inicio borrada"); });
+  { const r = $("#nRol"); if (r && !r.options.length) { r.innerHTML = [...rolesTodos(), ROL_JEFE].map(x => `<option value="${esc(x)}">${esc(esJefeRol(x) ? "Jefe de brigada" : rolTxt(x))}</option>`).join(""); } const ni = $("#nIni"); if (ni && !ni.value) { ni.value = hoyTxt; ni.max = hoyTxt; } }
   $$("#tInsp [data-nuc]").forEach(sel => sel.onchange = () => { const src = sel.dataset.nuc, dest = sel.value; if (!dest) return;
     if (!confirm(`\u00bf\u00ab${src}\u00bb es el mismo inspector \u00ab${dest}\u00bb?\n\nSe quedar\u00e1 solo \u00ab${dest}\u00bb y sus informes se sumar\u00e1n. (Si el nombre correcto es el otro, despu\u00e9s usa \u00abCorregir nombre\u00bb.)`)) { sel.value = ""; return; }
     const de = INSP.find(i => i.nombre === src); const l2 = INSP.filter(i => i.nombre !== src).map(i => Object.assign({}, i, { alias: [...i.alias] }));
@@ -1451,17 +1483,61 @@ function abrirPicker(btn, cand, quien, alAgregar) {
   q.focus();
 }
 const dondeEsta = i => `${esJefeRol(i.rol) ? "Jefe de brigada" : rolTxt(i.rol)}${esBrig(i.rol) ? " \u00b7 " + (i.brigada ? "est\u00e1 con " + i.brigada : "sin brigada") : ""}`;
+// Secciones de la pesta\u00f1a Personal (cada tarjeta lleva data-panel)
+const SUBS_PER = [["resumen", "\ud83d\udcca Resumen"], ["brigadas", "\ud83d\udc65 Brigadas"], ["listas", "\ud83d\udccb Listas por rol"], ["base", "\ud83d\uddc2\ufe0f Todo el personal"], ["retirados", "\ud83d\udeab Retirados"], ["cargar", "\ud83d\udce5 Cargar desde Excel"]];
+const PER_CSS = `
+.per-nav{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px;padding:6px;background:#fff;border-radius:12px;box-shadow:0 2px 10px rgba(15,23,42,.07)}
+.per-nav button{border:0;background:transparent;font:inherit;font-size:.86rem;font-weight:600;color:#334155;padding:9px 14px;border-radius:9px;cursor:pointer;width:auto}
+.per-nav button:hover{background:#f0fdfa}
+.per-nav button.on{background:#0e8a9b;color:#fff}
+.per-nav .bd{display:inline-block;min-width:18px;text-align:center;background:#fee2e2;color:#b91c1c;border-radius:10px;padding:0 6px;font-size:.72rem;margin-left:5px}
+.per-nav button.on .bd{background:#fff}
+.per-nav .bd[hidden]{display:none!important}
+#v-inspectores [data-panel].per-off{display:none!important}
+.per-pend{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.per-pend li{display:flex;align-items:center;gap:10px;justify-content:space-between;background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:9px 12px;font-size:.86rem}
+.per-pend li.ok{background:#f0fdf4;border-color:#bbf7d0}
+.per-pend button{width:auto;flex:0 0 auto}
+.per-pasos{margin:6px 0 10px;padding-left:20px;font-size:.85rem;color:#334155;line-height:1.7}`;
+let SUB_PER = "resumen";
+try { SUB_PER = localStorage.getItem("ssm_sub_per") || "resumen"; } catch (e) {}
+function irSub(k) {
+  if (!SUBS_PER.some(s => s[0] === k)) k = "resumen";
+  SUB_PER = k; try { localStorage.setItem("ssm_sub_per", k); } catch (e) {}
+  $$("#v-inspectores [data-panel]").forEach(c => c.classList.toggle("per-off", c.dataset.panel !== k));
+  $$("#perNav button").forEach(b => b.classList.toggle("on", b.dataset.sub === k));
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
 function montarBrigadas() {
   if ($("#brigCard")) return;
-  const st = document.createElement("style"); st.textContent = BRIG_CSS; document.head.append(st);
-  const lc = document.createElement("div"); lc.className = "inf-card"; lc.id = "listCard";
-  lc.innerHTML = `
-    <h2>\ud83d\udccb Personal de control vectorial</h2>
-    <p class="sub">Listas por rol: inspectores, fumigadores, vigilancia, ovitrampa, monitoreo (y las que crees). Se cargan desde tu Excel: lee la hoja de listas y la de brigadas.</p>
+  const st = document.createElement("style"); st.textContent = BRIG_CSS + PER_CSS; document.head.append(st);
+  const card = (id, panel, html) => { const c = document.createElement("div"); c.className = "inf-card"; c.id = id; c.dataset.panel = panel; c.innerHTML = html; return c; };
+  const res = card("resCard", "resumen", `
+    <h2>\ud83d\udcca Resumen del personal</h2>
+    <p class="sub">Cu\u00e1ntas personas hay en cada lista y qu\u00e9 falta revisar.</p>
+    <div id="lstRes"></div>
+    <div class="inf-bar"><button class="btn-mini" type="button" id="lstPrint">\ud83d\udda8\ufe0f Imprimir listas por rol</button><button class="btn-mini" type="button" id="brigPrint2">\ud83d\udda8\ufe0f Imprimir distribuci\u00f3n por brigada</button></div>`);
+  const brig = card("brigCard", "brigadas", `
+    <h2>\ud83d\udc65 Distribuci\u00f3n por brigada</h2>
+    <p class="sub">Inspectores y fumigadores de cada jefe de brigada. Usa \u00ab\u2795 Agregar integrantes\u00bb en cada tarjeta, o \u00abMover a\u2026\u00bb para cambiar a alguien de brigada.</p>
+    <div class="inf-bar" style="margin:6px 0 4px;align-items:flex-end">
+      <div class="inf-fil" style="margin:0;max-width:380px;flex:1"><label>\ud83d\udd0e Buscar persona o jefe de brigada<input id="brigBuscar" placeholder="Escribe un nombre\u2026" autocomplete="off"></label></div>
+      <button class="btn-mini" type="button" id="brigPrint">\ud83d\udda8\ufe0f Imprimir distribuci\u00f3n</button>
+      <span class="sub" id="nBrigCuenta" style="margin:0"></span>
+    </div>
+    <div class="brig-grid" id="tBrig"></div>`);
+  const lst = card("listCard", "listas", `
+    <h2>\ud83d\udccb Listas por rol</h2>
+    <p class="sub">Jefes de brigada, inspectores, fumigadores, vigilancia, ovitrampa y monitoreo. Con el selector de cada persona la pasas a otra lista, creas un rol nuevo, le cortas el contrato o la eliminas si se registr\u00f3 por error.</p>
+    <div class="inf-bar" style="margin:6px 0 4px"><button class="btn-mini" type="button" id="lstPrint2">\ud83d\udda8\ufe0f Imprimir listas</button></div>
+    <div class="brig-grid" id="tListas"></div>`);
+  const ret = card("retCard", "retirados", `<div id="lstRet"></div>`);
+  const car = card("cargarCard", "cargar", `
+    <h2>\ud83d\udce5 Cargar personal y brigadas desde Excel</h2>
+    <ol class="per-pasos"><li>Pulsa \u00abSubir el Excel\u00bb y elige tu archivo (por ejemplo LISTA DE BRIGADAS).</li><li>Deja \u00abTodas las hojas\u00bb: se leen la hoja de listas (control, vigilancia, ovitrampa, fumigadores, monitoreo) y la de brigadas.</li><li>Revisa la vista previa y pulsa \u00ab\u2705 Aplicar\u00bb.</li></ol>
     <div class="inf-bar" style="margin:6px 0 4px">
-      <label class="btn-teal" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px">\ud83d\udce5 Subir el Excel de personal y brigadas<input type="file" id="brigFile" accept=".xlsx,.xls" hidden></label>
+      <label class="btn-teal" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px">\ud83d\udce5 Subir el Excel<input type="file" id="brigFile" accept=".xlsx,.xls" hidden></label>
       <button class="btn-mini" type="button" id="brigPegarBtn">\ud83d\udccb O pegar un cuadro copiado</button>
-      <button class="btn-mini" type="button" id="lstPrint">\ud83d\udda8\ufe0f Imprimir listas</button>
     </div>
     <div id="brigHojaBox" class="inf-fil" hidden style="max-width:520px"><label>Hoja del Excel<select id="brigHoja"></select></label></div>
     <div id="brigPegar" hidden style="margin-top:10px">
@@ -1469,29 +1545,51 @@ function montarBrigadas() {
       <textarea id="brigTxt" rows="7" placeholder="Pega aqu\u00ed el cuadro copiado de Excel"></textarea>
       <div class="inf-bar"><button class="btn-teal" type="button" id="brigRevisar">\ud83d\udd0e Revisar</button><button class="btn-mini" type="button" id="brigCerrar">Cerrar</button></div>
     </div>
-    <div id="brigPrev"></div>
-    <div id="lstRes"></div>
-    <div class="brig-grid" id="tListas"></div>
-    <div id="lstRet"></div>`;
-  const c = document.createElement("div"); c.className = "inf-card"; c.id = "brigCard";
-  c.innerHTML = `
-    <h2>\ud83d\udc65 Distribuci\u00f3n por brigada (control)</h2>
-    <p class="sub">Inspectores y fumigadores de cada jefe de brigada. Al registrar un informe, el jefe ve primero a los de su brigada.</p>
-    <div class="inf-bar" style="margin:6px 0 4px">
-      <button class="btn-mini" type="button" id="brigPrint">\ud83d\udda8\ufe0f Imprimir distribuci\u00f3n</button>
-      <span class="sub" id="nBrigCuenta" style="margin:0"></span>
-    </div>
-    <div class="inf-fil" style="max-width:420px;margin-top:10px"><label>\ud83d\udd0e Buscar persona o jefe de brigada<input id="brigBuscar" placeholder="Escribe un nombre\u2026" autocomplete="off"></label></div>
-    <div class="brig-grid" id="tBrig"></div>`;
-  $("#v-inspectores .inf-card").before(lc, c);
+    <div id="brigPrev"></div>`);
+  // las tarjetas que ya exist\u00edan (todo el personal, nombres fuera de lista, corregir nombres) van a \u00abTodo el personal\u00bb
+  const vista = $("#v-inspectores"), viejas = [...vista.querySelectorAll(":scope > .inf-card")];
+  viejas.forEach(c => c.dataset.panel = "base");
+  const nav = document.createElement("nav"); nav.className = "per-nav"; nav.id = "perNav";
+  nav.innerHTML = SUBS_PER.map(([k, t]) => `<button type="button" data-sub="${k}">${t}<span class="bd" data-bd="${k}" hidden></span></button>`).join("");
+  $("#nAviso").after(nav);
+  nav.after(res, brig, lst, ret, car);
+  $$("#perNav button").forEach(b => b.onclick = () => irSub(b.dataset.sub));
   $("#brigCerrar").onclick = () => { $("#brigPegar").hidden = true; $("#brigPrev").innerHTML = ""; $("#brigTxt").value = ""; };
   $("#brigPegarBtn").onclick = () => { $("#brigPegar").hidden = false; $("#brigHojaBox").hidden = true; $("#brigPrev").innerHTML = ""; $("#brigTxt").focus(); };
   $("#brigRevisar").onclick = () => revisarPegado(leerCuadro($("#brigTxt").value));
   $("#brigFile").onchange = subirExcelBrigadas;
   $("#brigHoja").onchange = () => leerHojaBrigadas();
-  $("#brigPrint").onclick = imprimirBrigadas;
-  $("#lstPrint").onclick = imprimirListas;
+  $("#brigPrint").onclick = imprimirBrigadas; $("#brigPrint2").onclick = imprimirBrigadas;
+  $("#lstPrint").onclick = imprimirListas; $("#lstPrint2").onclick = imprimirListas;
   $("#brigBuscar").oninput = pintarBrigadas;
+  irSub(SUB_PER);
+}
+// Resumen: tarjetas con los totales y lo que falta revisar
+function pintarResumen() {
+  const box = $("#lstRes"); if (!box) return;
+  const act = INSP.filter(i => i.activo && !esJefeRol(i.rol)), jefes = listaJefes(), roles = rolesTodos().filter(r => ROLES_BASE.includes(r) || act.some(i => i.rol === r));
+  const ret = INSP.filter(i => !i.activo), kUser = new Set(jefesUsuarios().map(claveInsp));
+  const COL = { INSPECTOR: ["\ud83d\udd0e", "#0e8a9b"], FUMIGADOR: ["\ud83d\udca8", "#7c3aed"], VIGILANCIA: ["\ud83d\udc41\ufe0f", "#2563eb"], OVITRAMPA: ["\ud83e\udea4", "#ea580c"], MONITOREO: ["\ud83d\udcc8", "#0891b2"] };
+  const kpi = (ic, c, t, v, s) => `<div class="kpi"><span class="ic" style="background:${c}">${ic}</span><div><div class="t">${t}</div><div class="v">${v}</div><div class="s" style="color:${c}">${s}</div></div></div>`;
+  const tiles = [kpi("\ud83d\udc77", "#ca8a04", "Jefes de brigada", jefes.length, "Activos"),
+    ...roles.map(r => { const [ic, c] = COL[r] || ["\ud83e\uddd1", "#475569"]; return kpi(ic, c, esc(listaTxt(r)), act.filter(i => (i.rol || "INSPECTOR") === r).length, "Activos"); }),
+    kpi("\ud83d\udc65", "#0f766e", "Total activo", jefes.length + act.length, "Personas"), kpi("\ud83d\udeab", "#b91c1c", "Retirados", ret.length, "Contrato cortado")];
+  const sinBrig = act.filter(i => esBrig(i.rol) && (!i.brigada || !jefes.includes(i.brigada)));
+  const jSinU = jefes.filter(j => !kUser.has(claveInsp(j)));
+  const fuera = fueraDeLista(), porJefes = INSP.filter(i => i.activo && i.agregadoPor), retSin = ret.filter(i => !i.fechaRetiro || !i.motivoRetiro);
+  const pend = [
+    [sinBrig.length, `${sinBrig.length} inspector(es)/fumigador(es) sin brigada`, "brigadas", "Asignar"],
+    [jSinU.length, `${jSinU.length} jefe(s) de brigada sin usuario para ingresar: ${jSinU.map(esc).join(", ")}`, "usuarios", "Crear usuario"],
+    [fuera.length, `${fuera.length} nombre(s) escritos en informes que no est\u00e1n en la lista`, "base", "Revisar"],
+    [porJefes.length, `${porJefes.length} persona(s) agregadas por los jefes al registrar informes (revisa que est\u00e9n bien escritas)`, "base", "Revisar"],
+    [retSin.length, `${retSin.length} retirado(s) sin fecha u observaci\u00f3n`, "retirados", "Completar"]].filter(p => p[0]);
+  box.innerHTML = `<div class="inf-kpis">${tiles.join("")}</div>
+    <h3 style="margin:18px 0 2px;font-size:.95rem;color:#0f3d3e">\u2705 Por revisar</h3>
+    <ul class="per-pend">${pend.length ? pend.map(([, t, k, b]) => `<li><span>\u26a0\ufe0f ${t}</span><button class="btn-mini" type="button" data-ir="${k}">${b} \u2192</button></li>`).join("") : '<li class="ok">Todo en orden: no hay nada pendiente.</li>'}</ul>`;
+  $$("#lstRes [data-ir]").forEach(b => b.onclick = () => { if (b.dataset.ir === "usuarios") { ir("usuarios"); history.replaceState(null, "", "#usuarios"); } else irSub(b.dataset.ir); });
+  // n\u00fameros en las pesta\u00f1as internas
+  const bd = (k, n) => { const e = $(`#perNav [data-bd="${k}"]`); if (e) { e.hidden = !n; e.textContent = n; } };
+  bd("resumen", pend.length); bd("brigadas", sinBrig.length); bd("base", fuera.length); bd("retirados", 0);
 }
 /* ---- un jefe de brigada deja de serlo: pasa a otro rol o se le corta el contrato ---- */
 async function cambiarJefe(j, valor, sel) {
@@ -1523,10 +1621,10 @@ function pintarListas() {
   if (!$("#tListas")) return;
   const act = INSP.filter(i => i.activo && !esJefeRol(i.rol)), roles = rolesTodos().filter(r => ROLES_BASE.includes(r) || act.some(i => i.rol === r)), jefes = listaJefes();
   const por = r => act.filter(i => (i.rol || "INSPECTOR") === r).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
-  $("#lstRes").innerHTML = `<table class="lst-res"><tr><th colspan="2">DISTRIBUCI\u00d3N DEL PERSONAL</th></tr><tr><td>Jefes de brigada</td><td class="v">${jefes.length}</td></tr>${roles.map(r => `<tr><td>${esc(listaTxt(r))}</td><td class="v">${por(r).length}</td></tr>`).join("")}<tr class="t"><td>TOTAL</td><td class="v">${jefes.length + act.length}</td></tr></table>`;
+  pintarResumen();
   const card = r => { const l = por(r);
     return `<div class="brig-card lst"><table><colgroup><col class="c1"><col><col class="c2"></colgroup><thead><tr><th>N\u00b0</th><th>LISTA DE ${esc(listaTxt(r).toUpperCase())}</th><th style="text-align:right">${l.length}</th></tr></thead><tbody>${
-      l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td>${esc(i.nombre)}${esBrig(r) ? `<small>${i.brigada ? "Brigada de " + esc(i.brigada) : "Sin brigada"}</small>` : ""}</td><td><select data-lrol="${esc(i.nombre)}" title="Cambiar a otra lista">${optsRol(i.rol)}</select></td></tr>`).join("")
+      l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td>${esc(i.nombre)}<small>${[esBrig(r) ? (i.brigada ? "Brigada de " + esc(i.brigada) : "Sin brigada") : "", i.fechaInicio ? "Inicio: " + fechaPe(i.fechaInicio) : ""].filter(Boolean).join(" \u00b7 ")}</small></td><td><select data-lrol="${esc(i.nombre)}" title="Cambiar a otra lista">${optsRol(i.rol)}</select></td></tr>`).join("")
         : `<tr><td colspan="3" style="text-align:center;color:#64748b">Sin personas</td></tr>`}</tbody></table>
       <button type="button" class="brig-add" data-lopen="${esc(r)}">\u2795 Agregar a la lista de ${esc(listaTxt(r).toLowerCase())}</button><div class="brig-pick" hidden></div></div>`; };
   const kUser = new Set(jefesUsuarios().map(claveInsp)), deInsp = j => INSP.find(i => i.activo && esJefeRol(i.rol) && claveInsp(i.nombre) === claveInsp(j));
@@ -1556,7 +1654,7 @@ function pintarBrigadas() {
   const orden = l => l.sort((a, b) => (a.rol === "FUMIGADOR") - (b.rol === "FUMIGADOR") || a.nombre.localeCompare(b.nombre, "es"));
   const mover = j => `<option value="">Mover a\u2026</option>` + jefes.filter(x => x !== j).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("") + (j ? `<option value="__sin__">\u2014 Quitar de la brigada \u2014</option>` : "");
   const card = (j, l) => `<div class="brig-card${j ? "" : " sin"}"><table><colgroup><col class="c1"><col class="c2"><col><col class="c4"></colgroup><thead><tr><th>N\u00b0</th><th>${j ? "Jefe de Brigada" : "Rol"}</th><th class="j" colspan="2">${j ? esc(j) : "Sin brigada asignada"}${j && !conUser.has(claveInsp(j)) ? ' <small title="Este jefe no tiene usuario en el sistema (pesta\u00f1a Usuarios)">\u26a0\ufe0f sin usuario</small>' : ""}</th></tr></thead><tbody>${
-    l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td><select data-brol="${esc(i.nombre)}">${optsRol(i.rol)}</select></td><td>${esc(i.nombre)}</td><td><select data-bmov="${esc(i.nombre)}">${mover(j)}</select></td></tr>`).join("")
+    l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td><select data-brol="${esc(i.nombre)}">${optsRol(i.rol)}</select></td><td>${esc(i.nombre)}${i.fechaInicio ? `<small>Inicio: ${fechaPe(i.fechaInicio)}</small>` : ""}</td><td><select data-bmov="${esc(i.nombre)}">${mover(j)}</select></td></tr>`).join("")
       : `<tr><td colspan="4" style="text-align:center;color:#64748b">Sin integrantes</td></tr>`}</tbody></table>${
     j ? `<button type="button" class="brig-add" data-bopen="${esc(j)}">\u2795 Agregar integrantes a esta brigada</button><div class="brig-pick" hidden></div>` : ""}</div>`;
   const sin = act.filter(i => !i.brigada || !jefes.includes(i.brigada));
@@ -1611,11 +1709,21 @@ function parsearListas(txt) {
   });
   return out;
 }
-const leerCuadro = txt => [...parsearBrigadas(txt), ...parsearListas(txt)];
+// Notas como \u00ab\u00b7 Ayli Grandez Rojas inspector (inicio de producci\u00f3n 02-11-26)\u00bb
+function parsearInicios(txt) {
+  const out = [];
+  String(txt || "").split(/\r?\n/).forEach(line => line.split("\t").forEach(v => {
+    const m = String(v).match(/^[\s\u00b7\u2022\-*]*(.+?)\s*\(\s*inicio\s+de\s+producci[o\u00f3]n[^0-9]*(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\s*\)/i); if (!m) return;
+    const y = m[4].length === 2 ? "20" + m[4] : m[4], f = `${y}-${pad(+m[3])}-${pad(+m[2])}`;
+    const nombre = normName(m[1].replace(/\b(inspector|inspectora|fumigador|vigilancia|ovitrampa|monitoreo)\b\s*$/i, ""));
+    if (nombre && /^\d{4}-\d{2}-\d{2}$/.test(f)) out.push({ nombre, fechaInicio: f, fuente: "inicio" }); }));
+  return out;
+}
+const leerCuadro = txt => [...parsearBrigadas(txt), ...parsearListas(txt), ...parsearInicios(txt)];
 // Junta a la misma persona aunque est\u00e9 en varias hojas o escrita un poco distinto
 function combinarPersonal(l) {
-  const out = [];
-  [...l.filter(e => e.fuente === "brigada"), ...l.filter(e => e.fuente !== "brigada")].forEach(e => {
+  const out = [], ini = l.filter(e => e.fuente === "inicio");
+  [...l.filter(e => e.fuente === "brigada"), ...l.filter(e => e.fuente !== "brigada" && e.fuente !== "inicio")].forEach(e => {
     const k = claveInsp(e.nombre);
     let m = out.find(o => o.k === k) || out.find(o => mismaPersona(o.nombre, e.nombre));
     if (!m) { out.push(Object.assign({ k, otras: [], nota: "" }, e)); return; }
@@ -1625,6 +1733,9 @@ function combinarPersonal(l) {
     if (e.jefe && !m.jefe) m.jefe = e.jefe;
     if (e.rol !== m.rol) m.nota = `En la lista de ${listaTxt(e.rol).toLowerCase()} tambi\u00e9n figura`;
   });
+  // fecha de inicio de producci\u00f3n (de las notas del Excel), solo para personas que ya est\u00e1n en el cuadro o en la lista
+  ini.forEach(e => { const m = out.find(o => mismaPersona(o.nombre, e.nombre) || o.otras.some(x => mismaPersona(x, e.nombre)));
+    if (m) m.fechaInicio = e.fechaInicio; else { const x = INSP.find(i => mismaPersona(i.nombre, e.nombre)); if (x && !x.fechaInicio) out.push({ k: claveInsp(x.nombre), nombre: x.nombre, rol: x.rol || "INSPECTOR", jefe: x.brigada || "", otras: [], nota: "Solo se actualiza su fecha de inicio", fechaInicio: e.fechaInicio, soloInicio: true }); } });
   return out;
 }
 let BRIG_PREV = [];
@@ -1639,7 +1750,7 @@ function revisarPegado(lista) {
   const cnt = {}; BRIG_PREV.forEach(p => cnt[p.rol] = (cnt[p.rol] || 0) + 1);
   const jefes = [...new Set(BRIG_PREV.map(p => p.jefe).filter(Boolean))];
   $("#brigPrev").innerHTML = `<p class="sub" style="margin-top:12px"><b>${BRIG_PREV.length}</b> persona(s): ${Object.keys(cnt).map(r => `${esc(listaTxt(r).toLowerCase())} <b>${cnt[r]}</b>`).join(" \u00b7 ")}${jefes.length ? ` \u00b7 en <b>${jefes.length}</b> brigada(s)` : ""}. Revisa y pulsa \u00abAplicar\u00bb. Donde dice \u00abParecido\u00bb, deja el check si es la misma persona.</p>
-    <div class="tabla brig-prev"><table><thead><tr><th>Lista</th><th class="izq">Brigada (jefe)</th><th class="izq">Nombre</th><th class="izq">En el sistema</th></tr></thead><tbody>${BRIG_PREV.map((p, n) => `<tr><td>${esc(rolTxt(p.rol))}</td><td class="izq">${esc(p.jefe || "\u2014")}${p.sinUser ? ' <small class="plazo">\u26a0\ufe0f sin usuario</small>' : ""}</td><td class="nom">${esc(p.nombre)}${p.otras.length ? `<br><small class="plazo">Tambi\u00e9n escrito: ${p.otras.map(esc).join(" \u00b7 ")}</small>` : ""}${p.nota ? `<br><small class="plazo">\u2139\ufe0f ${esc(p.nota)}</small>` : ""}</td><td class="izq">${
+    <div class="tabla brig-prev"><table><thead><tr><th>Lista</th><th class="izq">Brigada (jefe)</th><th class="izq">Nombre</th><th class="izq">En el sistema</th></tr></thead><tbody>${BRIG_PREV.map((p, n) => `<tr><td>${esc(rolTxt(p.rol))}</td><td class="izq">${esc(p.jefe || "\u2014")}${p.sinUser ? ' <small class="plazo">\u26a0\ufe0f sin usuario</small>' : ""}</td><td class="nom">${esc(p.nombre)}${p.otras.length ? `<br><small class="plazo">Tambi\u00e9n escrito: ${p.otras.map(esc).join(" \u00b7 ")}</small>` : ""}${p.nota ? `<br><small class="plazo">\u2139\ufe0f ${esc(p.nota)}</small>` : ""}${p.fechaInicio ? `<br><small class="plazo">\ud83d\udcc5 Inicio de producci\u00f3n: ${fechaPe(p.fechaInicio)}</small>` : ""}</td><td class="izq">${
       p.ofi ? ((INSP.find(i => i.nombre === p.ofi) || {}).fechaRetiro ? `<span class="tag t-ro" title="No se reincorpora; si debe volver, usa \u00abReincorporar\u00bb">\ud83d\udeab Retirado el ${fechaPe(INSP.find(i => i.nombre === p.ofi).fechaRetiro)}</span>` : `<span class="tag" style="background:#dcfce7;color:#166534">Ya est\u00e1${p.ofi !== p.nombre ? ": " + esc(p.ofi) : ""}</span>`) : p.par ? `<label style="font-weight:400"><input type="checkbox" data-bpar="${n}" checked> Parecido: es <b>${esc(p.par)}</b></label>` : '<span class="tag t-am">Nuevo</span>'}</td></tr>`).join("")}</tbody></table></div>
     <div class="inf-bar"><button class="btn-teal" type="button" id="brigAplicar">\u2705 Aplicar</button><button class="btn-mini" type="button" id="brigPrevX">Cancelar</button></div>`;
   $("#brigAplicar").onclick = aplicarPegado;
@@ -1652,10 +1763,11 @@ function aplicarPegado() {
     const chk = $(`#brigPrev [data-bpar="${n}"]`);
     let x = p.ofi ? l2.find(i => i.nombre === p.ofi) : (p.par && chk && chk.checked ? l2.find(i => i.nombre === p.par) : por(claveInsp(p.nombre)));
     const otras = [p.nombre, ...p.otras];
-    if (x) { otras.forEach(o => { if (claveInsp(o) !== claveInsp(x.nombre) && !x.alias.some(a => claveInsp(a) === claveInsp(o))) x.alias.push(o); });
+    if (x && p.soloInicio) { x.fechaInicio = p.fechaInicio; act++; return; }
+    if (x) { if (p.fechaInicio) x.fechaInicio = p.fechaInicio; otras.forEach(o => { if (claveInsp(o) !== claveInsp(x.nombre) && !x.alias.some(a => claveInsp(a) === claveInsp(o))) x.alias.push(o); });
       x.rol = p.rol; if (p.jefe) x.brigada = p.jefe; else if (!esBrig(p.rol)) x.brigada = ""; if (!x.fechaRetiro) x.activo = true; act++; }
-    else { l2.push({ nombre: p.nombre, activo: true, alias: p.otras.filter(o => claveInsp(o) !== claveInsp(p.nombre)), rol: p.rol, brigada: esBrig(p.rol) ? p.jefe : "", agregadoPor: "" }); nuevos++; } });
-  guardarListaInsp(l2, `Listo: ${nuevos} nuevo(s), ${act} actualizado(s)`, () => { $("#brigPegar").hidden = true; $("#brigHojaBox").hidden = true; $("#brigTxt").value = ""; $("#brigPrev").innerHTML = ""; $("#brigFile").value = ""; });
+    else { l2.push({ nombre: p.nombre, activo: true, alias: p.otras.filter(o => claveInsp(o) !== claveInsp(p.nombre)), rol: p.rol, brigada: esBrig(p.rol) ? p.jefe : "", agregadoPor: "", fechaInicio: p.fechaInicio || "" }); nuevos++; } });
+  guardarListaInsp(l2, `Listo: ${nuevos} nuevo(s), ${act} actualizado(s)`, () => { irSub("resumen"); $("#brigPegar").hidden = true; $("#brigHojaBox").hidden = true; $("#brigTxt").value = ""; $("#brigPrev").innerHTML = ""; $("#brigFile").value = ""; });
 }
 // Lee el Excel tal cual: por defecto junta todas las hojas visibles (listas + brigadas)
 let BRIG_WB = null;
@@ -1757,7 +1869,7 @@ function pintarRetirados() {
   const meses = [...new Set(ret.map(i => String(i.fechaRetiro || "").slice(0, 7)).filter(Boolean))].sort().reverse();
   const l = ret.filter(i => (!fm || String(i.fechaRetiro || "").startsWith(fm)) && (!fq || sinTilde([i.nombre, i.rol, i.brigada, i.motivoRetiro].join(" ")).includes(fq)));
   const foco = document.activeElement && document.activeElement.id === "retBuscar";
-  box.innerHTML = `<h2 style="margin:22px 0 4px;color:#b91c1c">\ud83d\udeab Personal retirado (contrato cortado)</h2>
+  box.innerHTML = `<h2 style="margin:0 0 4px;color:#b91c1c">\ud83d\udeab Personal retirado (contrato cortado)</h2>
     <p class="sub">Para cortar un contrato, en el selector de rol de la persona elige \u00ab\ud83d\udeab Cortar contrato\u2026\u00bb y escribe la fecha y el motivo.</p>
     <div class="inf-bar" style="align-items:flex-end;margin-top:6px">
       <div class="inf-fil" style="margin:0;grid-template-columns:180px 240px"><label>Mes del retiro<select id="retMes"><option value="">Todos</option>${meses.map(m => `<option value="${m}"${m === fm ? " selected" : ""}>${esc(mesTxt(m))}</option>`).join("")}</select></label>
@@ -1765,8 +1877,8 @@ function pintarRetirados() {
       <button class="btn-mini" type="button" id="retPrint">\ud83d\udda8\ufe0f Imprimir</button><button class="btn-mini" type="button" id="retXls">\ud83d\udce5 Excel</button>
       <span class="sub" style="margin:0">${l.length} de ${ret.length} retirado(s)</span>
     </div>
-    <div class="tabla" style="margin-top:8px">${l.length ? `<table><thead><tr><th>N\u00b0</th><th class="izq">Nombres y apellidos</th><th>Rol</th><th class="izq">Brigada</th><th>Fecha de retiro</th><th class="izq">Observaci\u00f3n (por qu\u00e9)</th><th></th></tr></thead><tbody>${l.map((i, n) => `<tr>
-      <td>${n + 1}</td><td class="nom">${esc(i.nombre)}</td><td>${esc(esJefeRol(i.rol) ? "Jefe de brigada" : rolTxt(i.rol))}</td><td class="izq">${esc(i.brigada || "\u2014")}</td>
+    <div class="tabla" style="margin-top:8px">${l.length ? `<table><thead><tr><th>N\u00b0</th><th class="izq">Nombres y apellidos</th><th>Rol</th><th class="izq">Brigada</th><th>Inicio</th><th>Fecha de retiro</th><th class="izq">Observaci\u00f3n (por qu\u00e9)</th><th></th></tr></thead><tbody>${l.map((i, n) => `<tr>
+      <td>${n + 1}</td><td class="nom">${esc(i.nombre)}</td><td>${esc(esJefeRol(i.rol) ? "Jefe de brigada" : rolTxt(i.rol))}</td><td class="izq">${esc(i.brigada || "\u2014")}</td><td>${i.fechaInicio ? fechaPe(i.fechaInicio) : "\u2014"}</td>
       <td>${i.fechaRetiro ? fechaPe(i.fechaRetiro) : '<span class="tag t-am">Sin fecha</span>'}</td><td class="izq" style="max-width:340px;white-space:normal">${i.motivoRetiro ? esc(i.motivoRetiro) : '<span class="tag t-am">Sin observaci\u00f3n</span>'}</td>
       <td class="inf-acc"><button class="btn-mini" type="button" data-reted="${esc(i.nombre)}">\u270f\ufe0f ${i.fechaRetiro ? "Editar" : "Registrar motivo"}</button><button class="btn-mini" type="button" data-retin="${esc(i.nombre)}">\u21a9\ufe0f Reincorporar</button></td></tr>`).join("")}</tbody></table>`
       : `<div class="vacio">${ret.length ? "Nadie coincide con el filtro." : "No hay personal retirado."}</div>`}</div>`;

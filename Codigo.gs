@@ -25,7 +25,7 @@ const H = {
   METAS:    ['MES','JEFE DE BRIGADA','META'],
   SESIONES: ['TOKEN','USUARIO','EXPIRA'],
   INFORMES: ['ID','FECHA INFORME','A','DE','ASUNTO (SITUACION ENCONTRADA EN)','FECHA INSPECCION','HORA','JR/AV/PSJE','SECTOR','MZA','OV','ESTABLECIMIENTO DE SALUD','DISTRITO','PROPIETARIO','INSPECTOR','OBSERVACIONES','JEFE DE BRIGADA','USUARIO','REGISTRADO','NUMERO'],
-  INSPECTORES: ['NOMBRE','ACTIVO','ALIAS (otras formas en que lo escribieron)','CREADO','AGREGADO POR','ROL','JEFE DE BRIGADA','FECHA RETIRO','OBSERVACION RETIRO']
+  INSPECTORES: ['NOMBRE','ACTIVO','ALIAS (otras formas en que lo escribieron)','CREADO','AGREGADO POR','ROL','JEFE DE BRIGADA','FECHA RETIRO','OBSERVACION RETIRO','INICIO DE PRODUCCION']
 };
 
 function instalar() {
@@ -41,7 +41,7 @@ function instalar() {
   sh.getRange('O:P').setNumberFormat('@');
   const si = ss.getSheetByName('INFORMES');
   si.getRange('B:B').setNumberFormat('dd/mm/yyyy'); si.getRange('F:F').setNumberFormat('dd/mm/yyyy'); si.getRange('G:G').setNumberFormat('@'); si.getRange('I:K').setNumberFormat('@'); si.getRange('P:P').setWrap(true); si.getRange('T:T').setNumberFormat('@');
-  const sn = ss.getSheetByName('INSPECTORES'); sn.getRange('H:H').setNumberFormat('dd/mm/yyyy'); sn.getRange('I:I').setWrap(true);
+  const sn = ss.getSheetByName('INSPECTORES'); sn.getRange('H:H').setNumberFormat('dd/mm/yyyy'); sn.getRange('J:J').setNumberFormat('dd/mm/yyyy'); sn.getRange('I:I').setWrap(true);
   // agrega columnas nuevas si la hoja se cre\u00f3 con una versi\u00f3n anterior
   Object.keys(H).forEach(n => { const h = ss.getSheetByName(n); const ac = h.getRange(1,1,1,H[n].length).getValues()[0];
     H[n].forEach((t, i) => { if (!ac[i]) h.getRange(1, i+1).setValue(t).setFontWeight('bold'); }); });
@@ -350,7 +350,7 @@ function numerarInformes_(){
 // Clave para comparar nombres: sin tildes, sin signos y sin importar el orden de las palabras
 function claveInsp_(s){ return norm_(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(String).sort().join(' '); }
 function listarInspectores_(){
-  return filas_('INSPECTORES').filter(r => norm_(r[0])).map(r => ({nombre: norm_(r[0]), activo: norm_(r[1]) !== 'NO', alias: String(r[2] || '').split('|').map(norm_).filter(String), agregadoPor: norm_(r[4]), rol: norm_(r[5]) || 'INSPECTOR', brigada: norm_(r[6]), fechaRetiro: fechaTxt_(r[7]), motivoRetiro: String(r[8] || '').trim()}));
+  return filas_('INSPECTORES').filter(r => norm_(r[0])).map(r => ({nombre: norm_(r[0]), activo: norm_(r[1]) !== 'NO', alias: String(r[2] || '').split('|').map(norm_).filter(String), agregadoPor: norm_(r[4]), rol: norm_(r[5]) || 'INSPECTOR', brigada: norm_(r[6]), fechaRetiro: fechaTxt_(r[7]), motivoRetiro: String(r[8] || '').trim(), fechaInicio: fechaTxt_(r[9])}));
 }
 function mapaInsp_(){
   const m = {}; listarInspectores_().forEach(i => [i.nombre].concat(i.alias).forEach(n => { const k = claveInsp_(n); if (k && !m[k]) m[k] = i.nombre; })); return m;
@@ -360,13 +360,13 @@ function inspOficial_(n){ return mapaInsp_()[claveInsp_(n)] || norm_(n); }
 function registrarInsp_(n, quien, brigada){
   const nom = norm_(n); if (!nom) return nom;
   const o = mapaInsp_()[claveInsp_(nom)]; if (o) return o;
-  hoja_('INSPECTORES').appendRow([nom, 'SI', '', new Date(), norm_(quien), 'INSPECTOR', norm_(brigada), '', '']);
+  hoja_('INSPECTORES').appendRow([nom, 'SI', '', new Date(), norm_(quien), 'INSPECTOR', norm_(brigada), '', '', '']);
   return nom;
 }
 function guardarInspectores_(lista){
   const dueno = {}, out = [], creado = {}, quien = {};
   filas_('INSPECTORES').forEach(r => { creado[norm_(r[0])] = r[3]; quien[norm_(r[0])] = norm_(r[4]); });
-  (lista || []).forEach(x => { const n = norm_(x.nombre); if (n) out.push({n: n, activo: x.activo !== false, alias: [], por: norm_(x.agregadoPor) || quien[n] || '', rol: norm_(x.rol) || 'INSPECTOR', brig: norm_(x.brigada), fr: fechaTxt_(x.fechaRetiro), mr: String(x.motivoRetiro || '').trim().slice(0, 500)}); });
+  (lista || []).forEach(x => { const n = norm_(x.nombre); if (n) out.push({n: n, activo: x.activo !== false, alias: [], por: norm_(x.agregadoPor) || quien[n] || '', rol: norm_(x.rol) || 'INSPECTOR', brig: norm_(x.brigada), fr: fechaTxt_(x.fechaRetiro), mr: String(x.motivoRetiro || '').trim().slice(0, 500), fi: fechaTxt_(x.fechaInicio)}); });
   for (let i = 0; i < out.length; i++) { const k = claveInsp_(out[i].n);
     if (dueno[k]) return {ok:false, error: '"' + out[i].n + '" ya est\u00e1 en la lista como "' + dueno[k] + '".'}; dueno[k] = out[i].n; }
   for (let i = 0; i < out.length; i++) {
@@ -378,8 +378,8 @@ function guardarInspectores_(lista){
   }
   out.sort((a, b) => a.n.localeCompare(b.n, 'es'));
   const sh = hoja_('INSPECTORES'); const lr = sh.getLastRow();
-  if (lr > 1) sh.getRange(2, 1, lr - 1, 9).clearContent();
-  if (out.length) sh.getRange(2, 1, out.length, 9).setValues(out.map(o => [o.n, o.activo ? 'SI' : 'NO', o.alias.join(' | '), creado[o.n] || new Date(), o.por, o.rol, o.brig, o.fr ? fechaDate_(o.fr) : '', o.mr]));
+  if (lr > 1) sh.getRange(2, 1, lr - 1, 10).clearContent();
+  if (out.length) sh.getRange(2, 1, out.length, 10).setValues(out.map(o => [o.n, o.activo ? 'SI' : 'NO', o.alias.join(' | '), creado[o.n] || new Date(), o.por, o.rol, o.brig, o.fr ? fechaDate_(o.fr) : '', o.mr, o.fi ? fechaDate_(o.fi) : '']));
   return {ok:true, inspectores: listarInspectores_()};
 }
 // Cambia en la hoja INFORMES (columna O, INSPECTOR) los nombres mal escritos por el nombre de la lista
