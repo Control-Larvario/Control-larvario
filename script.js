@@ -146,7 +146,7 @@ const Demo = (() => {
         if (!admin && d.informes[i].usuario !== su.usuario) return { ok: false, error: "Solo puedes eliminar tus propios informes." };
         if (!admin && Date.now() > limiteEdicion(d.informes[i].registrado)) return { ok: false, error: MSJ_PLAZO_INF };
         d.informes.splice(i, 1); save(d); return { ok: true }; }
-      case "listInspectores": return { ok: true, inspectores: d.inspectores || [] };
+      case "listInspectores": return { ok: true, inspectores: (d.inspectores || []).map(i => Object.assign({ rol: "INSPECTOR", brigada: "" }, i)) };
     }
     if (!admin) return { ok: false, error: "Solo el administrador puede hacer esto." };
     switch (a) {
@@ -1273,7 +1273,7 @@ async function guardarListaInsp(lista, ok, luego) {
 }
 function pintarInspectores() {
   if (!$("#v-inspectores")) return;
-  $("#nAviso").innerHTML = INSP_OK ? (INSP_BRIG ? "" : `<div class="banner err">\u26a0\ufe0f Tu Apps Script tiene el Codigo.gs anterior: la distribuci\u00f3n por brigada y el rol (inspector/fumigador) NO se guardan. Pega el Codigo.gs nuevo en Apps Script, ejecuta \u00abinstalar\u00bb y publica una Nueva versi\u00f3n (Implementar > Gestionar implementaciones > \u270f\ufe0f Editar > Nueva versi\u00f3n > Implementar).</div>`) : `<div class="banner err">${INSP_ERR === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene la lista de inspectores. En Apps Script agrega el archivo Inspectores.gs, a\u00f1ade la l\u00ednea indicada en doPost y publica una nueva versi\u00f3n (ver LEEME_INSTALACION.txt). Mientras tanto, los nombres parecidos igual se muestran juntos." : "No se pudo cargar la lista de inspectores: " + esc(INSP_ERR)}</div>`;
+  $("#nAviso").innerHTML = INSP_OK ? (INSP_BRIG ? "" : `<div class="banner err" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;border-radius:10px;padding:10px 14px;margin:0 0 14px;font-weight:600">\u26a0\ufe0f Tu Apps Script tiene el Codigo.gs anterior: la distribuci\u00f3n por brigada y el rol (inspector/fumigador) NO se guardan. Pega el Codigo.gs nuevo en Apps Script, ejecuta \u00abinstalar\u00bb y publica una Nueva versi\u00f3n (Implementar > Gestionar implementaciones > \u270f\ufe0f Editar > Nueva versi\u00f3n > Implementar).</div>`) : `<div class="banner err">${INSP_ERR === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene la lista de inspectores. En Apps Script agrega el archivo Inspectores.gs, a\u00f1ade la l\u00ednea indicada en doPost y publica una nueva versi\u00f3n (ver LEEME_INSTALACION.txt). Mientras tanto, los nombres parecidos igual se muestran juntos." : "No se pudo cargar la lista de inspectores: " + esc(INSP_ERR)}</div>`;
   // informes y formas de escribir de cada inspector
   const uso = {};
   INF.forEach(i => { const o = oficialInsp(i.inspector); if (!o) return; const x = uso[o] = uso[o] || { n: 0, formas: new Set(), ult: "" };
@@ -1337,8 +1337,20 @@ const BRIG_CSS = `
 .brig-card td{padding:5px 8px;border-bottom:1px solid #f1f5f9;background:#fffbeb}
 .brig-card td.n{width:28px;text-align:center;font-weight:700;background:#fff}
 .brig-card select{font:inherit;font-size:.76rem;padding:3px 4px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;width:100%;box-sizing:border-box}
-.brig-card .brig-add{margin:8px;width:calc(100% - 16px);box-sizing:border-box;font:inherit;font-size:.8rem;padding:7px 9px;border:1px dashed #0e8a9b;border-radius:8px;background:#f0fdfa}
-.brig-card .brig-add:focus{outline:2px solid #0e8a9b;border-style:solid;background:#fff}
+.brig-card .brig-add{display:block;margin:8px;width:calc(100% - 16px);box-sizing:border-box;font:inherit;font-size:.8rem;font-weight:600;padding:8px 9px;border:1px dashed #0e8a9b;border-radius:8px;background:#f0fdfa;color:#0e7490;cursor:pointer;text-align:left}
+.brig-card .brig-add:hover{background:#ccfbf1}
+.brig-pick{margin:0 8px 8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;box-shadow:0 4px 14px rgba(15,23,42,.12)}
+.brig-pick[hidden]{display:none!important}
+.brig-pq{display:block;width:100%;box-sizing:border-box;font:inherit;font-size:.82rem;padding:8px 10px;border:0;border-bottom:1px solid #e2e8f0;border-radius:8px 8px 0 0}
+.brig-pq:focus{outline:2px solid #0e8a9b}
+.brig-pl{max-height:240px;overflow:auto;padding:4px 0}
+.brig-pl label{display:flex;gap:8px;align-items:flex-start;padding:6px 10px;cursor:pointer;font-size:.8rem}
+.brig-pl label:hover{background:#f0fdfa}
+.brig-pl input{margin-top:2px;width:16px;height:16px;flex:0 0 16px}
+.brig-pl small{display:block;color:#64748b;font-size:.7rem}
+.brig-pf{display:flex;gap:8px;align-items:center;padding:8px 10px;border-top:1px solid #e2e8f0;flex-wrap:wrap}
+.brig-pf button{width:auto}
+.brig-pf small{color:#64748b;font-size:.72rem}
 .brig-card.sin th{background:#e2e8f0;border-color:#cbd5e1}
 .brig-prev td,.brig-prev th{font-size:.8rem}
 #brigHojaBox[hidden],#brigPegar[hidden]{display:none!important}
@@ -1374,7 +1386,6 @@ function montarBrigadas() {
     </div>
     <div id="brigPrev"></div>
     <div class="inf-fil" style="max-width:420px;margin-top:10px"><label>\ud83d\udd0e Buscar persona o jefe de brigada<input id="brigBuscar" placeholder="Escribe un nombre\u2026" autocomplete="off"></label></div>
-    <datalist id="dlBrigTodos"></datalist>
     <div class="brig-grid" id="tBrig"></div>`;
   $("#v-inspectores .inf-card").before(c);
   $("#brigCerrar").onclick = () => { $("#brigPegar").hidden = true; $("#brigPrev").innerHTML = ""; $("#brigTxt").value = ""; };
@@ -1393,10 +1404,9 @@ function pintarBrigadas() {
   const card = (j, l) => `<div class="brig-card${j ? "" : " sin"}"><table><colgroup><col class="c1"><col class="c2"><col><col class="c4"></colgroup><thead><tr><th>N\u00b0</th><th>${j ? "Jefe de Brigada" : "Rol"}</th><th class="j" colspan="2">${j ? esc(j) : "Sin brigada asignada"}${j && !conUser.has(claveInsp(j)) ? ' <small title="Este jefe no tiene usuario en el sistema (pesta\u00f1a Usuarios)">\u26a0\ufe0f sin usuario</small>' : ""}</th></tr></thead><tbody>${
     l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td><select data-brol="${esc(i.nombre)}">${ROLES_INSP.map(r => `<option value="${r}"${(i.rol || "INSPECTOR") === r ? " selected" : ""}>${rolTxt(r)}</option>`).join("")}</select></td><td>${esc(i.nombre)}</td><td><select data-bmov="${esc(i.nombre)}" data-de="${esc(j)}">${mover(j)}</select></td></tr>`).join("")
       : `<tr><td colspan="4" style="text-align:center;color:#64748b">Sin integrantes</td></tr>`}</tbody></table>${
-    j ? `<input class="brig-add" list="dlBrigTodos" data-badd="${esc(j)}" placeholder="\u2795 Escribe un nombre para agregar a esta brigada\u2026" autocomplete="off">` : ""}</div>`;
+    j ? `<button type="button" class="brig-add" data-bopen="${esc(j)}">\u2795 Agregar integrantes a esta brigada</button><div class="brig-pick" data-bpick="${esc(j)}" hidden></div>` : ""}</div>`;
   const sin = act.filter(i => !i.brigada || !jefes.includes(i.brigada));
   const q = sinTilde(($("#brigBuscar") || {}).value || ""), ve = i => !q || sinTilde(i.nombre).includes(q) || (i.brigada && sinTilde(i.brigada).includes(q));
-  $("#dlBrigTodos").innerHTML = act.map(i => `<option value="${esc(i.nombre)}">${i.brigada ? "Est\u00e1 con " + esc(i.brigada) : "Sin brigada"}</option>`).join("");
   $("#tBrig").innerHTML = jefes.filter(j => !q || sinTilde(j).includes(q) || act.some(i => i.brigada === j && ve(i))).map(j => card(j, orden(act.filter(i => i.brigada === j && (sinTilde(j).includes(q) || ve(i)))))).join("") + (sin.filter(ve).length ? card("", orden(sin.filter(ve))) : "")
     || `<div class="vacio">A\u00fan no hay jefes de brigada ni inspectores. Pega tu distribuci\u00f3n desde Excel.</div>`;
   $("#nBrigCuenta").textContent = `${jefes.length} brigada(s) \u00b7 ${act.length - sin.length} asignado(s) \u00b7 ${sin.length} sin brigada`;
@@ -1404,12 +1414,26 @@ function pintarBrigadas() {
   $$("#tBrig [data-brol]").forEach(s => s.onchange = () => cambiar(s.dataset.brol, x => x.rol = s.value, `${s.dataset.brol}: ${rolTxt(s.value)}`));
   $$("#tBrig [data-bmov]").forEach(s => s.onchange = () => { if (!s.value) return; const v = s.value === "__sin__" ? "" : s.value;
     cambiar(s.dataset.bmov, x => x.brigada = v, v ? `${s.dataset.bmov} pas\u00f3 a la brigada de ${v}` : `${s.dataset.bmov} qued\u00f3 sin brigada`); });
-  $$("#tBrig [data-badd]").forEach(s => { const ir = () => { const v = normName(s.value); if (!v) return; const j = s.dataset.badd;
-      const x = INSP.find(i => i.nombre === v) || INSP.find(i => i.nombre === oficialInsp(v));
-      if (!x) { toast("No est\u00e1 en la lista. El\u00edgelo de las sugerencias o agr\u00e9galo abajo en \u00abLista de inspectores\u00bb."); return; }
-      if (x.brigada === j) { s.value = ""; return toast(`${x.nombre} ya est\u00e1 en esta brigada`); }
-      cambiar(x.nombre, y => { y.brigada = j; y.activo = true; }, `${x.nombre} agregado a la brigada de ${j}`); };
-    s.onchange = ir; s.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ir(); } }; });
+  // \u2795 Agregar integrantes: se abre la lista, se busca, se marcan uno o varios y se pulsa \u00abAgregar\u00bb
+  $$("#tBrig [data-bopen]").forEach(btn => btn.onclick = () => {
+    const j = btn.dataset.bopen, pk = btn.nextElementSibling;
+    $$("#tBrig .brig-pick").forEach(o => { if (o !== pk) { o.hidden = true; o.innerHTML = ""; } });
+    if (!pk.hidden) { pk.hidden = true; pk.innerHTML = ""; return; }
+    const cand = act.filter(i => i.brigada !== j).sort((a, b) => (!!a.brigada) - (!!b.brigada) || a.nombre.localeCompare(b.nombre, "es"));
+    pk.innerHTML = `<input class="brig-pq" placeholder="\ud83d\udd0e Escribe para buscar\u2026" autocomplete="off">
+      <div class="brig-pl">${cand.length ? cand.map(i => `<label data-q="${esc(sinTilde(i.nombre + " " + (i.brigada || "")))}"><input type="checkbox" value="${esc(i.nombre)}"><span>${esc(i.nombre)}<small>${rolTxt(i.rol)} \u00b7 ${i.brigada ? "est\u00e1 con " + esc(i.brigada) : "sin brigada"}</small></span></label>`).join("") : '<div class="vacio">No hay m\u00e1s personas en la lista.</div>'}</div>
+      <div class="brig-pf"><button type="button" class="btn-teal" data-bok disabled>Agregar</button><button type="button" class="btn-mini" data-bx>Cancelar</button><small data-bn></small></div>`;
+    pk.hidden = false;
+    const q = pk.querySelector(".brig-pq"), ok = pk.querySelector("[data-bok]"), n = pk.querySelector("[data-bn]");
+    const cuenta = () => { const c = pk.querySelectorAll(".brig-pl input:checked").length; ok.disabled = !c; ok.textContent = c ? `\u2795 Agregar (${c})` : "Agregar"; n.textContent = c ? `${c} seleccionado(s)` : "Marca una o varias personas"; };
+    q.oninput = () => { const t = sinTilde(q.value); pk.querySelectorAll(".brig-pl label").forEach(l => l.style.display = !t || l.dataset.q.includes(t) ? "" : "none"); };
+    pk.querySelectorAll(".brig-pl input").forEach(c => c.onchange = cuenta); cuenta();
+    pk.querySelector("[data-bx]").onclick = () => { pk.hidden = true; pk.innerHTML = ""; };
+    ok.onclick = () => { const sel = [...pk.querySelectorAll(".brig-pl input:checked")].map(c => c.value); if (!sel.length) return;
+      const l2 = copiaInsp(); l2.forEach(i => { if (sel.includes(i.nombre)) { i.brigada = j; i.activo = true; } });
+      guardarListaInsp(l2, sel.length === 1 ? `${sel[0]} agregado a la brigada de ${j}` : `${sel.length} personas agregadas a la brigada de ${j}`); };
+    q.focus();
+  });
 }
 // Lee el cuadro copiado de Excel: filas \u00abJefe de Brigada | nombre\u00bb y \u00abN\u00b0 | Inspector/Fumigador | nombre\u00bb
 function parsearBrigadas(txt) {
