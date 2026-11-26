@@ -130,6 +130,7 @@ const Demo = (() => {
         d.registros.splice(i, 1); save(d); return { ok: true }; }
       case "listInformes": return { ok: true, informes: (d.informes || []).filter(r => admin || r.usuario === su.usuario) };
       case "saveInforme": { d.informes = d.informes || []; const x = p.informe || {}; const c = limpiarInforme(x); if (!c.ok) return { ok: false, error: c.error };
+        { d.inspectores = d.inspectores || []; const o = mapaDeInsp(d.inspectores)[claveInsp(c.o.inspector)]; if (o) c.o.inspector = o; else d.inspectores.push({ nombre: c.o.inspector, activo: true, alias: [], agregadoPor: su.nombre }); }
         let jefe = su.nombre, usuario = su.usuario; if (admin && x.usuario) { const u = find(x.usuario); if (u) { jefe = u.nombre; usuario = u.usuario; } }
         if (x.id) { const r = d.informes.find(z => z.id === x.id); if (!r) return { ok: false, error: "No se encontr\u00f3 el informe." };
           if (!admin && r.usuario !== su.usuario) return { ok: false, error: "Solo puedes editar tus propios informes." };
@@ -805,7 +806,7 @@ function montarInformes() {
         <label class="w2">Establecimiento de salud (jurisdicci\u00f3n)<input id="iEess" list="dlInfEess" required></label>
         <label>Distrito<input id="iDistrito" list="dlInfDist" required></label>
         <label class="w2">De propiedad del Sr(a)<input id="iProp" placeholder="Propietario de la vivienda"></label>
-        <label class="w2">Inspeccionada por el Inspector Sr(a)<input id="iInsp2" list="dlInfInsp" required><small id="iInspAyuda" class="plazo" hidden>Elige al inspector de la lista. Si no aparece, pide al administrador que lo agregue en \u00abInspectores\u00bb.</small></label>
+        <label class="w2">Inspeccionada por el Inspector Sr(a)<input id="iInsp2" list="dlInfInsp" required><input id="iInspOtro" hidden maxlength="120" placeholder="Escribe nombres y apellidos del inspector"><small id="iInspAyuda" class="plazo" hidden>Si no est\u00e1 en la lista, elige \u00ab\u2795 Otro inspector\u00bb y escribe su nombre: se agregar\u00e1 a la lista.</small></label>
       </div>
       <div class="inf-sec">Se observa</div>
       <ol class="inf-obs" id="iObs"></ol>
@@ -884,6 +885,7 @@ function obsItem(v) {
 }
 function leerFormInf() {
   const o = {}; CAMPOS_INF.forEach(([k, c]) => o[c] = FI[k].value);
+  if (o.inspector === INSP_OTRO) o.inspector = $("#iInspOtro").value;
   o.observaciones = $$("#iObs textarea").map(t => t.value.trim()).filter(Boolean);
   return o;
 }
@@ -896,6 +898,7 @@ function limpiarFormInf(conservar) {
   SI.editId = null;
   $("#iTitulo").textContent = "\ud83d\udcdd Registrar informe"; $("#iBtn").textContent = "Guardar informe"; $("#iCancelar").hidden = !admin;
   ["Asunto", "Hora", "Direccion", "Sector", "Mza", "Ov", "Prop", "Insp"].forEach(k => FI[k].value = "");
+  { const ot = $("#iInspOtro"); if (ot) { ot.value = ""; ot.hidden = true; ot.required = false; } }
   FI.FechaInsp.value = hoyTxt; FI.FechaInsp.max = hoyTxt; FI.Fecha.max = hoyTxt;
   if (!conservar) { FI.Fecha.value = hoyTxt; FI.A.value = admin ? "" : ultimoA(); FI.Eess.value = ""; FI.Distrito.value = "";
     if (admin) { const u = USERS.find(x => x.usuario === FI.Usuario.value); FI.De.value = u ? normName(u.nombre) : ""; } else FI.De.value = normName(YO.nombre); }
@@ -910,8 +913,13 @@ async function guardarInforme(e) {
   if (x.fecha > hoyTxt || x.fechaInsp > hoyTxt) { msg.textContent = "Las fechas no pueden ser posteriores a hoy."; return; }
   const c = limpiarInforme(x); if (!c.ok) { msg.textContent = c.error; return; }
   { const ofi = oficialInsp(c.o.inspector);
-    if (!ofi && hayListaInsp()) { msg.textContent = "Elige al inspector de la lista. Si no aparece, pide al administrador que lo agregue."; return FI.Insp.focus(); }
     if (ofi) c.o.inspector = ofi;
+    else if (INSP_OK) {
+      const par = parecidoInsp(c.o.inspector);
+      if (par && confirm(`\u00bfEl inspector \u00ab${c.o.inspector}\u00bb es \u00ab${par}\u00bb, que ya est\u00e1 en la lista?\n\nAceptar: usar ${par}\nCancelar: guardarlo como inspector nuevo`)) c.o.inspector = par;
+      else if (!confirm(`\u00ab${c.o.inspector}\u00bb no est\u00e1 en la lista de inspectores. \u00bfAgregarlo como inspector nuevo?\n\nRevisa que est\u00e9 bien escrito (nombres y apellidos completos).`)) return $("#iInspOtro").focus();
+      else { INSP.push({ nombre: c.o.inspector, activo: true, alias: [], agregadoPor: normName(YO.nombre) }); armarMapaInsp(); try { localStorage.setItem("ssm_insp", JSON.stringify(INSP)); } catch (x) {} }
+    }
     else { const igual = INF.find(i => !i.pend && claveInsp(i.inspector) === claveInsp(c.o.inspector)); if (igual) c.o.inspector = igual.inspector; } }
   const nuevo = !SI.editId;
   const inf = Object.assign({ id: SI.editId || "", usuario: admin ? FI.Usuario.value : "" }, c.o); if (nuevo) inf.cid = nuevoCid("i");
@@ -1112,6 +1120,17 @@ function mapaDeInsp(lista) { const m = {}; (lista || []).forEach(i => [i.nombre,
 function armarMapaInsp() { MAPA_INSP = mapaDeInsp(INSP); }
 function oficialInsp(n) { return MAPA_INSP[claveInsp(n)] || ""; }
 function hayListaInsp() { return INSP_OK && INSP.some(i => i.activo); }
+const INSP_OTRO = "__otro__";
+function distancia(a, b) { const m = a.length, n = b.length; let p = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const q = [i]; for (let j = 1; j <= n; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[n]; }
+// Busca en la lista un inspector parecido (mal escrito o con un apellido de menos)
+function parecidoInsp(n) {
+  const k = claveInsp(n), w = k.split(" "); if (!k) return ""; let mejor = "", md = 1e9;
+  INSP.forEach(i => [i.nombre, ...(i.alias || [])].forEach(x => { const kx = claveInsp(x), wx = kx.split(" ");
+    const sub = (w.length >= 2 && w.every(p => wx.includes(p))) || (wx.length >= 2 && wx.every(p => w.includes(p)));
+    const d = sub ? 0 : distancia(k, kx); if (d <= Math.max(2, Math.floor(Math.max(k.length, kx.length) * 0.15)) && d < md) { md = d; mejor = i.nombre; } }));
+  return mejor;
+}
 // Valida la lista completa (la usan la pantalla y el modo demostraci\u00f3n)
 function validarListaInsp(l) {
   const lista = [], dueno = {};
@@ -1120,7 +1139,7 @@ function validarListaInsp(l) {
     const k = claveInsp(nombre);
     if (dueno[k]) return { error: `\u00ab${nombre}\u00bb ya est\u00e1 en la lista como \u00ab${dueno[k]}\u00bb.` };
     dueno[k] = nombre;
-    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [] });
+    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [], agregadoPor: normName(x.agregadoPor) });
   }
   for (let n = 0; n < lista.length; n++) {
     const al = (l.find(x => normName(x.nombre) === lista[n].nombre) || {}).alias || [];
@@ -1171,9 +1190,12 @@ function campoInsp(valor) {
     const nombres = INSP.filter(i => i.activo).map(i => i.nombre);
     if (ofi && !nombres.includes(ofi)) nombres.push(ofi);
     nombres.sort((a, b) => a.localeCompare(b, "es"));
-    f.innerHTML = `<option value="">\u2014 Elige al inspector \u2014</option>` + nombres.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
-    f.value = ofi && nombres.includes(ofi) ? ofi : "";
-  } else f.value = v;
+    const ot = $("#iInspOtro"), conOtro = ot && !ot.hidden;
+    f.innerHTML = `<option value="">\u2014 Elige al inspector \u2014</option>` + nombres.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("") + `<option value="${INSP_OTRO}">\u2795 Otro inspector (no est\u00e1 en la lista)\u2026</option>`;
+    f.value = conOtro && valor == null ? INSP_OTRO : ofi && nombres.includes(ofi) ? ofi : "";
+    f.onchange = () => { const o = f.value === INSP_OTRO; ot.hidden = !o; ot.required = o; if (o) ot.focus(); else ot.value = ""; };
+    if (valor != null) f.onchange();
+  } else { f.value = v; const ot = $("#iInspOtro"); if (ot) { ot.hidden = true; ot.required = false; } }
   const ay = $("#iInspAyuda"); if (ay) ay.hidden = !lista;
 }
 
@@ -1251,10 +1273,10 @@ function pintarInspectores() {
   $("#nCuenta").textContent = `${INSP.length} inspector(es) en la lista \u00b7 ${INSP.filter(i => i.activo).length} activo(s)`;
   $("#tInsp").innerHTML = l.length ? `<table><thead><tr><th class="izq">Inspector</th><th>Informes</th><th>\u00daltimo informe</th><th class="izq">Otras formas en que lo escribieron</th><th>Estado</th><th></th></tr></thead><tbody>${l.map(i => { const u = uso[i.nombre] || { n: 0, formas: new Set(), ult: "" };
     const formas = [...new Set([...i.alias, ...u.formas])];
-    return `<tr${i.activo ? "" : ' style="opacity:.6"'}><td class="nom">${esc(i.nombre)}</td><td><b>${u.n}</b></td><td>${fechaPe(u.ult) || "\u2014"}</td>
+    return `<tr${i.activo ? "" : ' style="opacity:.6"'}><td class="nom">${esc(i.nombre)}${i.agregadoPor ? `<br><small class="plazo" title="Lo escribi\u00f3 un jefe de brigada al registrar un informe">\u270d\ufe0f Agregado por ${esc(i.agregadoPor)}</small>` : ""}</td><td><b>${u.n}</b></td><td>${fechaPe(u.ult) || "\u2014"}</td>
       <td class="izq">${formas.length ? formas.map(a => `<span class="tag t-gr" style="margin:2px;display:inline-block">${esc(a)}${i.alias.includes(a) ? ` <a href="#" data-nqa="${esc(i.nombre)}" data-a="${esc(a)}" title="Quitar" style="color:#b91c1c;text-decoration:none">\u2715</a>` : ""}</span>`).join(" ") : "\u2014"}</td>
       <td>${i.activo ? '<span class="tag" style="background:#dcfce7;color:#166534">Activo</span>' : '<span class="tag t-gr">Inactivo</span>'}</td>
-      <td class="inf-acc"><button class="btn-mini" type="button" data-nren="${esc(i.nombre)}">\u270f\ufe0f Corregir nombre</button><button class="btn-mini" type="button" data-nact="${esc(i.nombre)}">${i.activo ? "Desactivar" : "Activar"}</button>${u.n ? "" : `<button class="btn-mini rojo" type="button" data-ndel="${esc(i.nombre)}">Eliminar</button>`}</td></tr>`; }).join("")}</tbody></table>`
+      <td class="inf-acc"><button class="btn-mini" type="button" data-nren="${esc(i.nombre)}">\u270f\ufe0f Corregir nombre</button><button class="btn-mini" type="button" data-nact="${esc(i.nombre)}">${i.activo ? "Desactivar" : "Activar"}</button>${u.n ? "" : `<button class="btn-mini rojo" type="button" data-ndel="${esc(i.nombre)}">Eliminar</button>`}<br><select data-nuc="${esc(i.nombre)}" title="Si es el mismo inspector escrito de otra forma" style="font:inherit;font-size:.78rem;padding:4px 6px;border:1px solid #cbd5e1;border-radius:7px;margin-top:3px;max-width:220px"><option value="">\ud83d\udd17 Es el mismo que\u2026</option>${INSP.filter(o => o.nombre !== i.nombre).map(o => `<option value="${esc(o.nombre)}">${esc(o.nombre)}</option>`).join("")}</select></td></tr>`; }).join("")}</tbody></table>`
     : `<div class="vacio">${INSP.length ? "Ning\u00fan inspector coincide con la b\u00fasqueda." : "La lista est\u00e1 vac\u00eda. Agrega a los inspectores arriba o usa \u00abAgregar todos\u00bb con los nombres que ya est\u00e1n en los informes."}</div>`;
   const busca = n => INSP.map(i => Object.assign({}, i, { alias: [...i.alias] })).map(i => (i._ = i.nombre === n, i));
   const sinMarca = l => l.map(({ _, ...i }) => i);
@@ -1267,6 +1289,11 @@ function pintarInspectores() {
     guardarListaInsp(sinMarca(l2), x.activo ? "Inspector activado" : "Inspector desactivado (ya no aparece al registrar informes)"); });
   $$("#tInsp [data-ndel]").forEach(b => b.onclick = () => { if (!confirm(`\u00bfEliminar a ${b.dataset.ndel} de la lista?`)) return;
     guardarListaInsp(INSP.filter(i => i.nombre !== b.dataset.ndel), "Inspector eliminado de la lista"); });
+  $$("#tInsp [data-nuc]").forEach(sel => sel.onchange = () => { const src = sel.dataset.nuc, dest = sel.value; if (!dest) return;
+    if (!confirm(`\u00bf\u00ab${src}\u00bb es el mismo inspector \u00ab${dest}\u00bb?\n\nSe quedar\u00e1 solo \u00ab${dest}\u00bb y sus informes se sumar\u00e1n. (Si el nombre correcto es el otro, despu\u00e9s usa \u00abCorregir nombre\u00bb.)`)) { sel.value = ""; return; }
+    const de = INSP.find(i => i.nombre === src); const l2 = INSP.filter(i => i.nombre !== src).map(i => Object.assign({}, i, { alias: [...i.alias] }));
+    l2.find(i => i.nombre === dest).alias.push(de.nombre, ...de.alias);
+    guardarListaInsp(l2, `${src} se uni\u00f3 a ${dest}`, async () => { try { const r = await api("unificarInspectores"); if (r.ok && r.cambiados) { await cargarInformes(); mezclarPendientes(); pintarInspectores(); } } catch (e) {} }); });
   $$("#tInsp [data-nqa]").forEach(b => b.onclick = e => { e.preventDefault(); if (!confirm(`\u00bfQuitar \u00ab${b.dataset.a}\u00bb como otra forma de escribir a ${b.dataset.nqa}?`)) return;
     const l2 = busca(b.dataset.nqa); const x = l2.find(i => i._); x.alias = x.alias.filter(a => a !== b.dataset.a); guardarListaInsp(sinMarca(l2), "Listo"); });
   // nombres fuera de la lista

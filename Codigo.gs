@@ -25,7 +25,7 @@ const H = {
   METAS:    ['MES','JEFE DE BRIGADA','META'],
   SESIONES: ['TOKEN','USUARIO','EXPIRA'],
   INFORMES: ['ID','FECHA INFORME','A','DE','ASUNTO (SITUACION ENCONTRADA EN)','FECHA INSPECCION','HORA','JR/AV/PSJE','SECTOR','MZA','OV','ESTABLECIMIENTO DE SALUD','DISTRITO','PROPIETARIO','INSPECTOR','OBSERVACIONES','JEFE DE BRIGADA','USUARIO','REGISTRADO','NUMERO'],
-  INSPECTORES: ['NOMBRE','ACTIVO','ALIAS (otras formas en que lo escribieron)','CREADO']
+  INSPECTORES: ['NOMBRE','ACTIVO','ALIAS (otras formas en que lo escribieron)','CREADO','AGREGADO POR']
 };
 
 function instalar() {
@@ -282,7 +282,7 @@ function guardarInforme_(s, x){
   for (let k = 0; k < req.length; k++) if (!txt_(req[k][0])) return {ok:false, error:'Falta completar: ' + req[k][1] + '.'};
   if (!obs.length) return {ok:false, error:'Escribe al menos una observaci\u00f3n.'};
   const vals = [fechaDate_(fecha), norm_(x.a), norm_(x.de), txt_(x.asunto), fechaDate_(fi), hora, txt_(x.direccion), txt_(x.sector, 30), txt_(x.mza, 30), txt_(x.ov, 30),
-    norm_(x.establecimiento), norm_(x.distrito), norm_(x.propietario), inspOficial_(x.inspector), obs.join('\n')];
+    norm_(x.establecimiento), norm_(x.distrito), norm_(x.propietario), registrarInsp_(x.inspector, s.nombre), obs.join('\n')];
   const sh = hoja_('INFORMES'); const f = filas_('INFORMES');
   let jefe = s.nombre, usuario = s.usuario;
   if (esAdmin && x.usuario) { const u = buscarUsuario_(x.usuario); if (u) { jefe = u.d[1]; usuario = u.d[0]; } }
@@ -336,16 +336,23 @@ function numerarInformes_(){
 // Clave para comparar nombres: sin tildes, sin signos y sin importar el orden de las palabras
 function claveInsp_(s){ return norm_(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(String).sort().join(' '); }
 function listarInspectores_(){
-  return filas_('INSPECTORES').filter(r => norm_(r[0])).map(r => ({nombre: norm_(r[0]), activo: norm_(r[1]) !== 'NO', alias: String(r[2] || '').split('|').map(norm_).filter(String)}));
+  return filas_('INSPECTORES').filter(r => norm_(r[0])).map(r => ({nombre: norm_(r[0]), activo: norm_(r[1]) !== 'NO', alias: String(r[2] || '').split('|').map(norm_).filter(String), agregadoPor: norm_(r[4])}));
 }
 function mapaInsp_(){
   const m = {}; listarInspectores_().forEach(i => [i.nombre].concat(i.alias).forEach(n => { const k = claveInsp_(n); if (k && !m[k]) m[k] = i.nombre; })); return m;
 }
 function inspOficial_(n){ return mapaInsp_()[claveInsp_(n)] || norm_(n); }
+// Si el jefe de brigada escribe un inspector que no est\u00e1 en la lista, se agrega solo a INSPECTORES
+function registrarInsp_(n, quien){
+  const nom = norm_(n); if (!nom) return nom;
+  const o = mapaInsp_()[claveInsp_(nom)]; if (o) return o;
+  hoja_('INSPECTORES').appendRow([nom, 'SI', '', new Date(), norm_(quien)]);
+  return nom;
+}
 function guardarInspectores_(lista){
-  const dueno = {}, out = [], creado = {};
-  filas_('INSPECTORES').forEach(r => creado[norm_(r[0])] = r[3]);
-  (lista || []).forEach(x => { const n = norm_(x.nombre); if (n) out.push({n: n, activo: x.activo !== false, alias: []}); });
+  const dueno = {}, out = [], creado = {}, quien = {};
+  filas_('INSPECTORES').forEach(r => { creado[norm_(r[0])] = r[3]; quien[norm_(r[0])] = norm_(r[4]); });
+  (lista || []).forEach(x => { const n = norm_(x.nombre); if (n) out.push({n: n, activo: x.activo !== false, alias: [], por: norm_(x.agregadoPor) || quien[n] || ''}); });
   for (let i = 0; i < out.length; i++) { const k = claveInsp_(out[i].n);
     if (dueno[k]) return {ok:false, error: '"' + out[i].n + '" ya est\u00e1 en la lista como "' + dueno[k] + '".'}; dueno[k] = out[i].n; }
   for (let i = 0; i < out.length; i++) {
@@ -357,8 +364,8 @@ function guardarInspectores_(lista){
   }
   out.sort((a, b) => a.n.localeCompare(b.n, 'es'));
   const sh = hoja_('INSPECTORES'); const lr = sh.getLastRow();
-  if (lr > 1) sh.getRange(2, 1, lr - 1, 4).clearContent();
-  if (out.length) sh.getRange(2, 1, out.length, 4).setValues(out.map(o => [o.n, o.activo ? 'SI' : 'NO', o.alias.join(' | '), creado[o.n] || new Date()]));
+  if (lr > 1) sh.getRange(2, 1, lr - 1, 5).clearContent();
+  if (out.length) sh.getRange(2, 1, out.length, 5).setValues(out.map(o => [o.n, o.activo ? 'SI' : 'NO', o.alias.join(' | '), creado[o.n] || new Date(), o.por]));
   return {ok:true, inspectores: listarInspectores_()};
 }
 // Cambia en la hoja INFORMES (columna O, INSPECTOR) los nombres mal escritos por el nombre de la lista
