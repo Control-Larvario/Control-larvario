@@ -1337,9 +1337,11 @@ const BRIG_CSS = `
 .brig-card td{padding:5px 8px;border-bottom:1px solid #f1f5f9;background:#fffbeb}
 .brig-card td.n{width:28px;text-align:center;font-weight:700;background:#fff}
 .brig-card select{font:inherit;font-size:.76rem;padding:3px 4px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;width:100%;box-sizing:border-box}
-.brig-card .brig-add{margin:8px;width:calc(100% - 16px)}
+.brig-card .brig-add{margin:8px;width:calc(100% - 16px);box-sizing:border-box;font:inherit;font-size:.8rem;padding:7px 9px;border:1px dashed #0e8a9b;border-radius:8px;background:#f0fdfa}
+.brig-card .brig-add:focus{outline:2px solid #0e8a9b;border-style:solid;background:#fff}
 .brig-card.sin th{background:#e2e8f0;border-color:#cbd5e1}
 .brig-prev td,.brig-prev th{font-size:.8rem}
+#brigHojaBox[hidden],#brigPegar[hidden]{display:none!important}
 #brigTxt{width:100%;box-sizing:border-box;font:inherit;font-size:.85rem;padding:8px;border:1px solid #cbd5e1;border-radius:8px}`;
 function jefesUsuarios() { return (USERS || []).filter(u => u.rol === "JEFE" && u.activo).map(u => normName(u.nombre)); }
 function listaJefes() { return [...new Set([...jefesUsuarios(), ...INSP.filter(i => i.activo).map(i => i.brigada).filter(Boolean)])].sort((a, b) => a.localeCompare(b, "es")); }
@@ -1371,6 +1373,8 @@ function montarBrigadas() {
       <div class="inf-bar"><button class="btn-teal" type="button" id="brigRevisar">\ud83d\udd0e Revisar</button><button class="btn-mini" type="button" id="brigCerrar">Cerrar</button></div>
     </div>
     <div id="brigPrev"></div>
+    <div class="inf-fil" style="max-width:420px;margin-top:10px"><label>\ud83d\udd0e Buscar persona o jefe de brigada<input id="brigBuscar" placeholder="Escribe un nombre\u2026" autocomplete="off"></label></div>
+    <datalist id="dlBrigTodos"></datalist>
     <div class="brig-grid" id="tBrig"></div>`;
   $("#v-inspectores .inf-card").before(c);
   $("#brigCerrar").onclick = () => { $("#brigPegar").hidden = true; $("#brigPrev").innerHTML = ""; $("#brigTxt").value = ""; };
@@ -1379,6 +1383,7 @@ function montarBrigadas() {
   $("#brigFile").onchange = subirExcelBrigadas;
   $("#brigHoja").onchange = () => leerHojaBrigadas();
   $("#brigPrint").onclick = imprimirBrigadas;
+  $("#brigBuscar").oninput = pintarBrigadas;
 }
 function pintarBrigadas() {
   if (!$("#tBrig")) return;
@@ -1388,16 +1393,23 @@ function pintarBrigadas() {
   const card = (j, l) => `<div class="brig-card${j ? "" : " sin"}"><table><colgroup><col class="c1"><col class="c2"><col><col class="c4"></colgroup><thead><tr><th>N\u00b0</th><th>${j ? "Jefe de Brigada" : "Rol"}</th><th class="j" colspan="2">${j ? esc(j) : "Sin brigada asignada"}${j && !conUser.has(claveInsp(j)) ? ' <small title="Este jefe no tiene usuario en el sistema (pesta\u00f1a Usuarios)">\u26a0\ufe0f sin usuario</small>' : ""}</th></tr></thead><tbody>${
     l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td><select data-brol="${esc(i.nombre)}">${ROLES_INSP.map(r => `<option value="${r}"${(i.rol || "INSPECTOR") === r ? " selected" : ""}>${rolTxt(r)}</option>`).join("")}</select></td><td>${esc(i.nombre)}</td><td><select data-bmov="${esc(i.nombre)}" data-de="${esc(j)}">${mover(j)}</select></td></tr>`).join("")
       : `<tr><td colspan="4" style="text-align:center;color:#64748b">Sin integrantes</td></tr>`}</tbody></table>${
-    j ? `<select class="brig-add" data-badd="${esc(j)}"><option value="">\u2795 Agregar a esta brigada\u2026</option>${act.filter(i => i.brigada !== j).map(i => `<option value="${esc(i.nombre)}">${esc(i.nombre)}${i.brigada ? " \u2014 est\u00e1 con " + esc(i.brigada) : ""}</option>`).join("")}</select>` : ""}</div>`;
+    j ? `<input class="brig-add" list="dlBrigTodos" data-badd="${esc(j)}" placeholder="\u2795 Escribe un nombre para agregar a esta brigada\u2026" autocomplete="off">` : ""}</div>`;
   const sin = act.filter(i => !i.brigada || !jefes.includes(i.brigada));
-  $("#tBrig").innerHTML = jefes.map(j => card(j, orden(act.filter(i => i.brigada === j)))).join("") + (sin.length ? card("", orden(sin)) : "")
+  const q = sinTilde(($("#brigBuscar") || {}).value || ""), ve = i => !q || sinTilde(i.nombre).includes(q) || (i.brigada && sinTilde(i.brigada).includes(q));
+  $("#dlBrigTodos").innerHTML = act.map(i => `<option value="${esc(i.nombre)}">${i.brigada ? "Est\u00e1 con " + esc(i.brigada) : "Sin brigada"}</option>`).join("");
+  $("#tBrig").innerHTML = jefes.filter(j => !q || sinTilde(j).includes(q) || act.some(i => i.brigada === j && ve(i))).map(j => card(j, orden(act.filter(i => i.brigada === j && (sinTilde(j).includes(q) || ve(i)))))).join("") + (sin.filter(ve).length ? card("", orden(sin.filter(ve))) : "")
     || `<div class="vacio">A\u00fan no hay jefes de brigada ni inspectores. Pega tu distribuci\u00f3n desde Excel.</div>`;
   $("#nBrigCuenta").textContent = `${jefes.length} brigada(s) \u00b7 ${act.length - sin.length} asignado(s) \u00b7 ${sin.length} sin brigada`;
   const cambiar = (nombre, fn, ok) => { const l2 = copiaInsp(); const x = l2.find(i => i.nombre === nombre); if (!x) return; fn(x); guardarListaInsp(l2, ok); };
   $$("#tBrig [data-brol]").forEach(s => s.onchange = () => cambiar(s.dataset.brol, x => x.rol = s.value, `${s.dataset.brol}: ${rolTxt(s.value)}`));
   $$("#tBrig [data-bmov]").forEach(s => s.onchange = () => { if (!s.value) return; const v = s.value === "__sin__" ? "" : s.value;
     cambiar(s.dataset.bmov, x => x.brigada = v, v ? `${s.dataset.bmov} pas\u00f3 a la brigada de ${v}` : `${s.dataset.bmov} qued\u00f3 sin brigada`); });
-  $$("#tBrig [data-badd]").forEach(s => s.onchange = () => { if (!s.value) return; cambiar(s.value, x => x.brigada = s.dataset.badd, `${s.value} agregado a la brigada de ${s.dataset.badd}`); });
+  $$("#tBrig [data-badd]").forEach(s => { const ir = () => { const v = normName(s.value); if (!v) return; const j = s.dataset.badd;
+      const x = INSP.find(i => i.nombre === v) || INSP.find(i => i.nombre === oficialInsp(v));
+      if (!x) { toast("No est\u00e1 en la lista. El\u00edgelo de las sugerencias o agr\u00e9galo abajo en \u00abLista de inspectores\u00bb."); return; }
+      if (x.brigada === j) { s.value = ""; return toast(`${x.nombre} ya est\u00e1 en esta brigada`); }
+      cambiar(x.nombre, y => { y.brigada = j; y.activo = true; }, `${x.nombre} agregado a la brigada de ${j}`); };
+    s.onchange = ir; s.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); ir(); } }; });
 }
 // Lee el cuadro copiado de Excel: filas \u00abJefe de Brigada | nombre\u00bb y \u00abN\u00b0 | Inspector/Fumigador | nombre\u00bb
 function parsearBrigadas(txt) {
