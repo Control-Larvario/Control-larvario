@@ -1471,6 +1471,30 @@ function montarBrigadas() {
   $("#lstPrint").onclick = imprimirListas;
   $("#brigBuscar").oninput = pintarBrigadas;
 }
+/* ---- un jefe de brigada deja de serlo: pasa a otro rol o se le corta el contrato ---- */
+async function cambiarJefe(j, valor, sel) {
+  const volver = () => { if (sel) sel.value = ROL_JEFE; };
+  if (!valor || valor === ROL_JEFE) return volver();
+  const k = claveInsp(j), user = (USERS || []).find(u => u.rol === "JEFE" && u.activo && claveInsp(u.nombre) === k);
+  const miem = INSP.filter(i => i.activo && esBrig(i.rol) && i.brigada === j);
+  const notaMiem = miem.length ? `\n\nSus ${miem.length} integrante(s) quedar\u00e1n \u00absin brigada\u00bb (luego los pasas a otra brigada).` : "";
+  let r = valor, ret = null;
+  if (valor === "__nuevo__") { r = normName(prompt("Nombre del nuevo rol o lista (ej.: LARVICIDA, DIGITADOR\u2026):") || ""); if (!r) return volver(); if (esJefeRol(r)) return volver(); }
+  if (valor === "__baja__") { ret = await pedirRetiro(j); if (!ret) return volver();
+    if (miem.length && !confirm(`Se cortar\u00e1 el contrato de ${j}.${notaMiem}${user ? "\n\nSu usuario se desactivar\u00e1 (ya no podr\u00e1 ingresar)." : ""}`)) return volver(); }
+  else if (!confirm(`\u00bf${j} deja de ser jefe de brigada y pasa a \u00ab${rolTxt(r)}\u00bb?${notaMiem}${user ? "\n\nSu usuario pasar\u00e1 a \u00abMonitor\u00bb: podr\u00e1 seguir ingresando, registrar y hacer informes, pero ya no figurar\u00e1 como jefe." : ""}`)) return volver();
+  // la persona queda en la lista de personal con su nuevo rol (o retirada)
+  const l2 = copiaInsp();
+  l2.forEach(i => { if (i.activo && esBrig(i.rol) && i.brigada === j) i.brigada = ""; });
+  let e = l2.find(i => claveInsp(i.nombre) === k || (i.alias || []).some(a => claveInsp(a) === k));
+  if (!e) { e = { nombre: normName(j), activo: true, alias: [], agregadoPor: "", rol: ROL_JEFE, brigada: "", fechaRetiro: "", motivoRetiro: "" }; l2.push(e); }
+  if (ret) { e.activo = false; e.rol = ROL_JEFE; e.brigada = ""; e.fechaRetiro = ret.fecha; e.motivoRetiro = ret.obs; }
+  else { e.activo = true; e.rol = r; e.brigada = ""; e.fechaRetiro = ""; e.motivoRetiro = ""; }
+  await guardarListaInsp(l2, ret ? `Contrato cortado: ${j} (${fechaPe(ret.fecha)})` : `${j} ahora es ${rolTxt(r).toLowerCase()}`);
+  // y su usuario: Monitor (si cambia de rol) o desactivado (si se corta el contrato)
+  if (user) { try { const x = await api("updateUser", ret ? { usuario: user.usuario, activo: false } : { usuario: user.usuario, rol: "MONITOR" });
+      if (!x.ok) toast(x.error); await cargarTodo(); pintar(); } catch (er) { toast("No se pudo actualizar su usuario; rev\u00edsalo en la pesta\u00f1a Usuarios"); } }
+}
 /* ---- listas por rol ---- */
 function pintarListas() {
   if (!$("#tListas")) return;
@@ -1485,7 +1509,7 @@ function pintarListas() {
   const kUser = new Set(jefesUsuarios().map(claveInsp)), deInsp = j => INSP.find(i => i.activo && esJefeRol(i.rol) && claveInsp(i.nombre) === claveInsp(j));
   const nMiem = j => INSP.filter(i => i.activo && esBrig(i.rol) && i.brigada === j).length;
   const cj = `<div class="brig-card jef"><table><colgroup><col class="c1"><col><col class="c2"></colgroup><thead><tr><th>N\u00b0</th><th>LISTA DE JEFES DE BRIGADA</th><th style="text-align:right">${jefes.length}</th></tr></thead><tbody>${jefes.map((j, n) => { const x = deInsp(j), u = kUser.has(claveInsp(j));
-      return `<tr><td class="n">${n + 1}</td><td>${esc(j)}<small>${u ? "Tiene usuario" : "\u26a0\ufe0f Sin usuario"} \u00b7 ${nMiem(j)} integrante(s)</small></td><td>${x ? `<select data-lrol="${esc(x.nombre)}" title="Cambiar a otra lista">${optsRol(x.rol)}</select>` : `<button type="button" class="btn-mini" data-jquitar="${esc(j)}" title="Quitar de la lista de jefes">Quitar</button>`}</td></tr>`; }).join("") || '<tr><td colspan="3" style="text-align:center;color:#64748b">Sin jefes de brigada</td></tr>'}</tbody></table>
+      return `<tr><td class="n">${n + 1}</td><td>${esc(j)}<small>${u ? "Tiene usuario" : "\u26a0\ufe0f Sin usuario"} \u00b7 ${nMiem(j)} integrante(s)</small></td><td><select data-jrol="${esc(j)}" title="Cambiar de rol o cortar contrato">${optsRol(ROL_JEFE)}</select></td></tr>`; }).join("") || '<tr><td colspan="3" style="text-align:center;color:#64748b">Sin jefes de brigada</td></tr>'}</tbody></table>
     <button type="button" class="brig-add" data-jopen>\u2795 Agregar jefe de brigada</button><div class="brig-pick" hidden></div></div>`;
   $("#tListas").innerHTML = cj + roles.map(card).join("");
   pintarRetirados();
@@ -1494,11 +1518,8 @@ function pintarListas() {
   const bj = $("#tListas [data-jopen]"); if (bj) bj.onclick = () => abrirPicker(bj, act.slice().sort((a, b) => a.nombre.localeCompare(b.nombre, "es")), dondeEsta, sel => {
     const l2 = copiaInsp(); l2.forEach(i => { if (sel.includes(i.nombre)) { i.rol = ROL_JEFE; i.brigada = ""; i.activo = true; } });
     guardarListaInsp(l2, sel.length === 1 ? `${sel[0]} ahora es jefe de brigada` : `${sel.length} jefes de brigada agregados`); });
-  // jefes que salen de un usuario o de una brigada: \u00abQuitar\u00bb
-  $$("#tListas [data-jquitar]").forEach(b => b.onclick = () => { const j = b.dataset.jquitar, k = claveInsp(j), m = INSP.filter(i => i.activo && esBrig(i.rol) && i.brigada === j);
-    if (kUser.has(k)) return alert(`${j} es jefe porque tiene usuario con rol \u00abJefe de brigada\u00bb.\n\nPara quitarlo, ve a la pesta\u00f1a Usuarios y desactiva su usuario (o c\u00e1mbiale el rol).`);
-    if (!confirm(`\u00bfQuitar a ${j} de la lista de jefes?${m.length ? `\n\nSus ${m.length} integrante(s) quedar\u00e1n \u00absin brigada\u00bb.` : ""}`)) return;
-    const l2 = copiaInsp(); l2.forEach(i => { if (i.activo && esBrig(i.rol) && i.brigada === j) i.brigada = ""; }); guardarListaInsp(l2, `${j} ya no figura como jefe de brigada`); });
+  // cambiar de rol a cualquier jefe (tenga usuario o no)
+  $$("#tListas [data-jrol]").forEach(sel => sel.onchange = () => cambiarJefe(sel.dataset.jrol, sel.value, sel));
   $$("#tListas [data-lopen]").forEach(btn => btn.onclick = () => { const r = btn.dataset.lopen;
     abrirPicker(btn, act.filter(i => (i.rol || "INSPECTOR") !== r).sort((a, b) => a.nombre.localeCompare(b.nombre, "es")), dondeEsta, sel => {
       const l2 = copiaInsp(); l2.forEach(i => { if (sel.includes(i.nombre)) { i.rol = r; i.activo = true; if (!esBrig(r)) i.brigada = ""; } });
