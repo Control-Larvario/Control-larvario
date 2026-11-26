@@ -1125,11 +1125,20 @@ function hayListaInsp() { return INSP_OK && INSP.some(i => i.activo); }
 const INSP_OTRO = "__otro__";
 function distancia(a, b) { const m = a.length, n = b.length; let p = Array.from({ length: n + 1 }, (_, j) => j);
   for (let i = 1; i <= m; i++) { const q = [i]; for (let j = 1; j <= n; j++) q[j] = Math.min(p[j] + 1, q[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = q; } return p[n]; }
+// \u00bfTodas las palabras del nombre corto est\u00e1n en el largo? (acepta 1 letra de diferencia por palabra)
+function palabrasIncluidas(a, b) {
+  if (a.length > b.length) [a, b] = [b, a];
+  if (a.length < 3 && !(a.length === 2 && b.length === 2)) return false;
+  const usadas = new Set();
+  return a.every(p => { const i = b.findIndex((q, k) => !usadas.has(k) && (q === p || (p.length >= 4 && q.length >= 4 && distancia(p, q) <= 1))); if (i < 0) return false; usadas.add(i); return true; });
+}
+function mismaPersona(x, y) { const a = claveInsp(x), b = claveInsp(y); if (!a || !b) return false;
+  return a === b || (Math.min(a.length, b.length) > 10 && distancia(a, b) <= 2) || palabrasIncluidas(a.split(" "), b.split(" ")); }
 // Busca en la lista un inspector parecido (mal escrito o con un apellido de menos)
 function parecidoInsp(n) {
   const k = claveInsp(n), w = k.split(" "); if (!k) return ""; let mejor = "", md = 1e9;
   INSP.forEach(i => [i.nombre, ...(i.alias || [])].forEach(x => { const kx = claveInsp(x), wx = kx.split(" ");
-    const sub = (w.length >= 2 && w.every(p => wx.includes(p))) || (wx.length >= 2 && wx.every(p => w.includes(p)));
+    const sub = (w.length >= 2 && w.every(p => wx.includes(p))) || (wx.length >= 2 && wx.every(p => w.includes(p))) || palabrasIncluidas(w, wx);
     const d = sub ? 0 : distancia(k, kx); if (d <= Math.max(2, Math.floor(Math.max(k.length, kx.length) * 0.15)) && d < md) { md = d; mejor = i.nombre; } }));
   return mejor;
 }
@@ -1141,7 +1150,7 @@ function validarListaInsp(l) {
     const k = claveInsp(nombre);
     if (dueno[k]) return { error: `\u00ab${nombre}\u00bb ya est\u00e1 en la lista como \u00ab${dueno[k]}\u00bb.` };
     dueno[k] = nombre;
-    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [], agregadoPor: normName(x.agregadoPor), rol: normName(x.rol) === "FUMIGADOR" ? "FUMIGADOR" : "INSPECTOR", brigada: normName(x.brigada) });
+    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [], agregadoPor: normName(x.agregadoPor), rol: normName(x.rol) || "INSPECTOR", brigada: normName(x.brigada) });
   }
   for (let n = 0; n < lista.length; n++) {
     const al = (l.find(x => normName(x.nombre) === lista[n].nombre) || {}).alias || [];
@@ -1195,7 +1204,7 @@ function campoInsp(valor) {
     nombres.sort((a, b) => a.localeCompare(b, "es"));
     const ot = $("#iInspOtro"), conOtro = ot && !ot.hidden;
     const quien = YO.rol === "ADMIN" ? ((USERS || []).find(u => u.usuario === (FI.Usuario || {}).value) || {}).nombre : YO.nombre, kq = quien ? claveInsp(quien) : "";
-    const inf = n => INSP.find(i => i.nombre === n) || {}, opt = n => `<option value="${esc(n)}">${esc(n)}${inf(n).rol === "FUMIGADOR" ? " (fumigador)" : ""}</option>`;
+    const inf = n => INSP.find(i => i.nombre === n) || {}, opt = n => `<option value="${esc(n)}">${esc(n)}${inf(n).rol && inf(n).rol !== "INSPECTOR" ? " (" + rolTxt(inf(n).rol).toLowerCase() + ")" : ""}</option>`;
     const mios = kq ? nombres.filter(n => inf(n).brigada && claveInsp(inf(n).brigada) === kq) : [], otros = nombres.filter(n => !mios.includes(n));
     f.innerHTML = `<option value="">\u2014 Elige al inspector \u2014</option>` + (mios.length ? `<optgroup label="Mi brigada">${mios.map(opt).join("")}</optgroup><optgroup label="Otros">${otros.map(opt).join("")}</optgroup>` : otros.map(opt).join("")) + `<option value="${INSP_OTRO}">\u2795 Otro inspector (no est\u00e1 en la lista)\u2026</option>`;
     f.value = conOtro && valor == null ? INSP_OTRO : ofi && nombres.includes(ofi) ? ofi : "";
@@ -1321,13 +1330,19 @@ function pintarInspectores() {
     const l2 = busca(dest); l2.find(i => i._).alias.push(...x.formas); guardarListaInsp(sinMarca(l2), `${x.nombre} se uni\u00f3 a ${dest}`); });
 }
 
-/* ---------- distribuci\u00f3n por brigada (jefe de brigada -> inspectores y fumigadores) ---------- */
-const ROLES_INSP = ["INSPECTOR", "FUMIGADOR"];
-const rolTxt = r => r === "FUMIGADOR" ? "Fumigador" : "Inspector";
+/* ---------- personal de control vectorial: listas por rol y distribuci\u00f3n por brigada ---------- */
+// Roles (listas). Se pueden crear otros desde la pantalla (\u00ab\u2795 Nuevo rol\u2026\u00bb).
+const ROLES_BASE = ["INSPECTOR", "FUMIGADOR", "VIGILANCIA", "OVITRAMPA", "MONITOREO"];
+const ROLES_BRIG = ["INSPECTOR", "FUMIGADOR"];          // los que trabajan en las brigadas de control
+const esBrig = r => ROLES_BRIG.includes(r || "INSPECTOR");
+const rolTxt = r => { r = r || "INSPECTOR"; return r.charAt(0) + r.slice(1).toLowerCase(); };
+const listaTxt = r => ({ INSPECTOR: "Inspectores", FUMIGADOR: "Fumigadores", VIGILANCIA: "Vigilancia", OVITRAMPA: "Ovitrampa", MONITOREO: "Monitoreo" })[r] || rolTxt(r);
+function rolesTodos() { const u = [...new Set(INSP.map(i => i.rol || "INSPECTOR"))]; return [...ROLES_BASE, ...u.filter(r => !ROLES_BASE.includes(r)).sort()]; }
+const optsRol = actual => rolesTodos().map(r => `<option value="${esc(r)}"${(actual || "INSPECTOR") === r ? " selected" : ""}>${esc(rolTxt(r))}</option>`).join("") + `<option value="__nuevo__">\u2795 Nuevo rol\u2026</option>`;
 const BRIG_CSS = `
 .brig-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px;margin-top:12px}
 @media(max-width:520px){.brig-grid{grid-template-columns:1fr}}
-#brigCard .inf-bar button{width:auto;flex:0 0 auto}
+#brigCard .inf-bar button,#listCard .inf-bar button{width:auto;flex:0 0 auto}
 .brig-card{border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#fff}
 .brig-card table{width:100%;border-collapse:collapse;font-size:.8rem;table-layout:fixed}
 .brig-card col.c1{width:30px}.brig-card col.c2{width:112px}.brig-card col.c4{width:92px}
@@ -1336,6 +1351,7 @@ const BRIG_CSS = `
 .brig-card th.j{text-align:center}
 .brig-card td{padding:5px 8px;border-bottom:1px solid #f1f5f9;background:#fffbeb}
 .brig-card td.n{width:28px;text-align:center;font-weight:700;background:#fff}
+.brig-card td small{display:block;color:#64748b;font-size:.7rem}
 .brig-card select{font:inherit;font-size:.76rem;padding:3px 4px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;width:100%;box-sizing:border-box}
 .brig-card .brig-add{display:block;margin:8px;width:calc(100% - 16px);box-sizing:border-box;font:inherit;font-size:.8rem;font-weight:600;padding:8px 9px;border:1px dashed #0e8a9b;border-radius:8px;background:#f0fdfa;color:#0e7490;cursor:pointer;text-align:left}
 .brig-card .brig-add:hover{background:#ccfbf1}
@@ -1352,11 +1368,16 @@ const BRIG_CSS = `
 .brig-pf button{width:auto}
 .brig-pf small{color:#64748b;font-size:.72rem}
 .brig-card.sin th{background:#e2e8f0;border-color:#cbd5e1}
+.brig-card.lst th{background:#bae6fd;border-color:#7dd3fc}
+.brig-card.jef th{background:#fde047}
 .brig-prev td,.brig-prev th{font-size:.8rem}
+.lst-res{border-collapse:collapse;font-size:.82rem;width:auto!important;min-width:300px;max-width:420px;margin-top:10px}
+.lst-res th,.lst-res td{border:1px solid #cbd5e1;padding:5px 12px;text-align:left}
+.lst-res th{background:#fde047}.lst-res td.v{text-align:center;font-weight:700}.lst-res tr.t td{background:#f1f5f9;font-weight:800}
 #brigHojaBox[hidden],#brigPegar[hidden]{display:none!important}
 #brigTxt{width:100%;box-sizing:border-box;font:inherit;font-size:.85rem;padding:8px;border:1px solid #cbd5e1;border-radius:8px}`;
 function jefesUsuarios() { return (USERS || []).filter(u => u.rol === "JEFE" && u.activo).map(u => normName(u.nombre)); }
-function listaJefes() { return [...new Set([...jefesUsuarios(), ...INSP.filter(i => i.activo).map(i => i.brigada).filter(Boolean)])].sort((a, b) => a.localeCompare(b, "es")); }
+function listaJefes() { return [...new Set([...jefesUsuarios(), ...INSP.filter(i => i.activo && esBrig(i.rol)).map(i => i.brigada).filter(Boolean)])].sort((a, b) => a.localeCompare(b, "es")); }
 // Nombre del jefe como est\u00e1 en Usuarios (aunque en el Excel est\u00e9 sin tilde o en otro orden)
 function jefeOficial(n) {
   const k = claveInsp(n); if (!k) return "";
@@ -1365,144 +1386,237 @@ function jefeOficial(n) {
   return m || normName(n);
 }
 const copiaInsp = () => INSP.map(i => Object.assign({}, i, { alias: [...(i.alias || [])] }));
+function cambiarInsp(nombre, fn, ok) { const l2 = copiaInsp(); const x = l2.find(i => i.nombre === nombre); if (!x) return; fn(x); guardarListaInsp(l2, ok); }
+// Cambia el rol (o crea uno nuevo). Si deja de ser de brigada, sale de su brigada.
+function ponerRol(nombre, r, sel) {
+  if (r === "__nuevo__") { r = normName(prompt("Nombre del nuevo rol o lista (ej.: VIGILANCIA, OVITRAMPA, LARVICIDA\u2026):") || ""); if (!r) { if (sel) sel.value = (INSP.find(i => i.nombre === nombre) || {}).rol || "INSPECTOR"; return; } }
+  cambiarInsp(nombre, x => { x.rol = r; if (!esBrig(r)) x.brigada = ""; }, `${nombre}: ${rolTxt(r)}`);
+}
+// Lista desplegable para marcar varias personas y agregarlas
+function abrirPicker(btn, cand, quien, alAgregar) {
+  const pk = btn.nextElementSibling;
+  $$(".brig-pick").forEach(o => { if (o !== pk) { o.hidden = true; o.innerHTML = ""; } });
+  if (!pk.hidden) { pk.hidden = true; pk.innerHTML = ""; return; }
+  pk.innerHTML = `<input class="brig-pq" placeholder="\ud83d\udd0e Escribe para buscar\u2026" autocomplete="off">
+    <div class="brig-pl">${cand.length ? cand.map(i => `<label data-q="${esc(sinTilde(i.nombre + " " + quien(i)))}"><input type="checkbox" value="${esc(i.nombre)}"><span>${esc(i.nombre)}<small>${esc(quien(i))}</small></span></label>`).join("") : '<div class="vacio">No hay m\u00e1s personas en la lista.</div>'}</div>
+    <div class="brig-pf"><button type="button" class="btn-teal" data-bok disabled>Agregar</button><button type="button" class="btn-mini" data-bx>Cancelar</button><small data-bn></small></div>`;
+  pk.hidden = false;
+  const q = pk.querySelector(".brig-pq"), ok = pk.querySelector("[data-bok]"), n = pk.querySelector("[data-bn]");
+  const cuenta = () => { const c = pk.querySelectorAll(".brig-pl input:checked").length; ok.disabled = !c; ok.textContent = c ? `\u2795 Agregar (${c})` : "Agregar"; n.textContent = c ? `${c} seleccionado(s)` : "Marca una o varias personas"; };
+  q.oninput = () => { const t = sinTilde(q.value); pk.querySelectorAll(".brig-pl label").forEach(l => l.style.display = !t || l.dataset.q.includes(t) ? "" : "none"); };
+  pk.querySelectorAll(".brig-pl input").forEach(c => c.onchange = cuenta); cuenta();
+  pk.querySelector("[data-bx]").onclick = () => { pk.hidden = true; pk.innerHTML = ""; };
+  ok.onclick = () => { const sel = [...pk.querySelectorAll(".brig-pl input:checked")].map(c => c.value); if (sel.length) alAgregar(sel); };
+  q.focus();
+}
+const dondeEsta = i => `${rolTxt(i.rol)}${esBrig(i.rol) ? " \u00b7 " + (i.brigada ? "est\u00e1 con " + i.brigada : "sin brigada") : ""}`;
 function montarBrigadas() {
   if ($("#brigCard")) return;
   const st = document.createElement("style"); st.textContent = BRIG_CSS; document.head.append(st);
-  const c = document.createElement("div"); c.className = "inf-card"; c.id = "brigCard";
-  c.innerHTML = `
-    <h2>\ud83d\udc65 Distribuci\u00f3n por brigada</h2>
-    <p class="sub">Inspectores y fumigadores de cada jefe de brigada. Al registrar un informe, el jefe ve primero a los de su brigada.</p>
+  const lc = document.createElement("div"); lc.className = "inf-card"; lc.id = "listCard";
+  lc.innerHTML = `
+    <h2>\ud83d\udccb Personal de control vectorial</h2>
+    <p class="sub">Listas por rol: inspectores, fumigadores, vigilancia, ovitrampa, monitoreo (y las que crees). Se cargan desde tu Excel: lee la hoja de listas y la de brigadas.</p>
     <div class="inf-bar" style="margin:6px 0 4px">
-      <label class="btn-teal" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px">\ud83d\udce5 Subir el Excel de brigadas<input type="file" id="brigFile" accept=".xlsx,.xls" hidden></label>
-      <button class="btn-mini" type="button" id="brigPegarBtn">\ud83d\udccb O pegar el cuadro copiado</button>
-      <button class="btn-azul" type="button" id="brigPrint">\ud83d\udda8\ufe0f Imprimir distribuci\u00f3n</button>
-      <span class="sub" id="nBrigCuenta" style="margin:0"></span>
+      <label class="btn-teal" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:8px">\ud83d\udce5 Subir el Excel de personal y brigadas<input type="file" id="brigFile" accept=".xlsx,.xls" hidden></label>
+      <button class="btn-mini" type="button" id="brigPegarBtn">\ud83d\udccb O pegar un cuadro copiado</button>
+      <button class="btn-mini" type="button" id="lstPrint">\ud83d\udda8\ufe0f Imprimir listas</button>
     </div>
     <div id="brigHojaBox" class="inf-fil" hidden style="max-width:520px"><label>Hoja del Excel<select id="brigHoja"></select></label></div>
     <div id="brigPegar" hidden style="margin-top:10px">
-      <p class="sub">En tu Excel selecciona todo el cuadro de brigadas (pueden estar lado a lado), c\u00f3pialo (Ctrl+C) y p\u00e9galo aqu\u00ed (Ctrl+V). Se leen las filas \u00abJefe de Brigada\u00bb y las de Inspector / Fumigador.</p>
+      <p class="sub">En tu Excel selecciona el cuadro (de listas o de brigadas), c\u00f3pialo (Ctrl+C) y p\u00e9galo aqu\u00ed (Ctrl+V).</p>
       <textarea id="brigTxt" rows="7" placeholder="Pega aqu\u00ed el cuadro copiado de Excel"></textarea>
       <div class="inf-bar"><button class="btn-teal" type="button" id="brigRevisar">\ud83d\udd0e Revisar</button><button class="btn-mini" type="button" id="brigCerrar">Cerrar</button></div>
     </div>
     <div id="brigPrev"></div>
+    <div id="lstRes"></div>
+    <div class="brig-grid" id="tListas"></div>`;
+  const c = document.createElement("div"); c.className = "inf-card"; c.id = "brigCard";
+  c.innerHTML = `
+    <h2>\ud83d\udc65 Distribuci\u00f3n por brigada (control)</h2>
+    <p class="sub">Inspectores y fumigadores de cada jefe de brigada. Al registrar un informe, el jefe ve primero a los de su brigada.</p>
+    <div class="inf-bar" style="margin:6px 0 4px">
+      <button class="btn-mini" type="button" id="brigPrint">\ud83d\udda8\ufe0f Imprimir distribuci\u00f3n</button>
+      <span class="sub" id="nBrigCuenta" style="margin:0"></span>
+    </div>
     <div class="inf-fil" style="max-width:420px;margin-top:10px"><label>\ud83d\udd0e Buscar persona o jefe de brigada<input id="brigBuscar" placeholder="Escribe un nombre\u2026" autocomplete="off"></label></div>
     <div class="brig-grid" id="tBrig"></div>`;
-  $("#v-inspectores .inf-card").before(c);
+  $("#v-inspectores .inf-card").before(lc, c);
   $("#brigCerrar").onclick = () => { $("#brigPegar").hidden = true; $("#brigPrev").innerHTML = ""; $("#brigTxt").value = ""; };
   $("#brigPegarBtn").onclick = () => { $("#brigPegar").hidden = false; $("#brigHojaBox").hidden = true; $("#brigPrev").innerHTML = ""; $("#brigTxt").focus(); };
-  $("#brigRevisar").onclick = () => revisarPegado();
+  $("#brigRevisar").onclick = () => revisarPegado(leerCuadro($("#brigTxt").value));
   $("#brigFile").onchange = subirExcelBrigadas;
   $("#brigHoja").onchange = () => leerHojaBrigadas();
   $("#brigPrint").onclick = imprimirBrigadas;
+  $("#lstPrint").onclick = imprimirListas;
   $("#brigBuscar").oninput = pintarBrigadas;
 }
+/* ---- listas por rol ---- */
+function pintarListas() {
+  if (!$("#tListas")) return;
+  const act = INSP.filter(i => i.activo), roles = rolesTodos().filter(r => ROLES_BASE.includes(r) || act.some(i => i.rol === r)), jefes = listaJefes();
+  const por = r => act.filter(i => (i.rol || "INSPECTOR") === r).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  $("#lstRes").innerHTML = `<table class="lst-res"><tr><th colspan="2">DISTRIBUCI\u00d3N DEL PERSONAL</th></tr><tr><td>Jefes de brigada</td><td class="v">${jefes.length}</td></tr>${roles.map(r => `<tr><td>${esc(listaTxt(r))}</td><td class="v">${por(r).length}</td></tr>`).join("")}<tr class="t"><td>TOTAL</td><td class="v">${jefes.length + act.length}</td></tr></table>`;
+  const card = r => { const l = por(r);
+    return `<div class="brig-card lst"><table><colgroup><col class="c1"><col><col class="c2"></colgroup><thead><tr><th>N\u00b0</th><th>LISTA DE ${esc(listaTxt(r).toUpperCase())}</th><th style="text-align:right">${l.length}</th></tr></thead><tbody>${
+      l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td>${esc(i.nombre)}${esBrig(r) ? `<small>${i.brigada ? "Brigada de " + esc(i.brigada) : "Sin brigada"}</small>` : ""}</td><td><select data-lrol="${esc(i.nombre)}" title="Cambiar a otra lista">${optsRol(i.rol)}</select></td></tr>`).join("")
+        : `<tr><td colspan="3" style="text-align:center;color:#64748b">Sin personas</td></tr>`}</tbody></table>
+      <button type="button" class="brig-add" data-lopen="${esc(r)}">\u2795 Agregar a la lista de ${esc(listaTxt(r).toLowerCase())}</button><div class="brig-pick" hidden></div></div>`; };
+  const cj = `<div class="brig-card jef"><table><colgroup><col class="c1"><col></colgroup><thead><tr><th>N\u00b0</th><th>LISTA DE JEFES DE BRIGADA (${jefes.length})</th></tr></thead><tbody>${jefes.map((j, n) => `<tr><td class="n">${n + 1}</td><td>${esc(j)}</td></tr>`).join("") || '<tr><td colspan="2" style="text-align:center;color:#64748b">Se crean en la pesta\u00f1a Usuarios (rol Jefe de brigada)</td></tr>'}</tbody></table></div>`;
+  $("#tListas").innerHTML = cj + roles.map(card).join("");
+  $$("#tListas [data-lrol]").forEach(s => s.onchange = () => ponerRol(s.dataset.lrol, s.value, s));
+  $$("#tListas [data-lopen]").forEach(btn => btn.onclick = () => { const r = btn.dataset.lopen;
+    abrirPicker(btn, act.filter(i => (i.rol || "INSPECTOR") !== r).sort((a, b) => a.nombre.localeCompare(b.nombre, "es")), dondeEsta, sel => {
+      const l2 = copiaInsp(); l2.forEach(i => { if (sel.includes(i.nombre)) { i.rol = r; i.activo = true; if (!esBrig(r)) i.brigada = ""; } });
+      guardarListaInsp(l2, sel.length === 1 ? `${sel[0]} pas\u00f3 a ${listaTxt(r).toLowerCase()}` : `${sel.length} personas pasaron a ${listaTxt(r).toLowerCase()}`); }); });
+}
+/* ---- brigadas (solo inspectores y fumigadores) ---- */
 function pintarBrigadas() {
+  pintarListas();
   if (!$("#tBrig")) return;
-  const act = INSP.filter(i => i.activo), jefes = listaJefes(), conUser = new Set(jefesUsuarios().map(claveInsp));
+  const act = INSP.filter(i => i.activo && esBrig(i.rol)), jefes = listaJefes(), conUser = new Set(jefesUsuarios().map(claveInsp));
   const orden = l => l.sort((a, b) => (a.rol === "FUMIGADOR") - (b.rol === "FUMIGADOR") || a.nombre.localeCompare(b.nombre, "es"));
   const mover = j => `<option value="">Mover a\u2026</option>` + jefes.filter(x => x !== j).map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("") + (j ? `<option value="__sin__">\u2014 Quitar de la brigada \u2014</option>` : "");
   const card = (j, l) => `<div class="brig-card${j ? "" : " sin"}"><table><colgroup><col class="c1"><col class="c2"><col><col class="c4"></colgroup><thead><tr><th>N\u00b0</th><th>${j ? "Jefe de Brigada" : "Rol"}</th><th class="j" colspan="2">${j ? esc(j) : "Sin brigada asignada"}${j && !conUser.has(claveInsp(j)) ? ' <small title="Este jefe no tiene usuario en el sistema (pesta\u00f1a Usuarios)">\u26a0\ufe0f sin usuario</small>' : ""}</th></tr></thead><tbody>${
-    l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td><select data-brol="${esc(i.nombre)}">${ROLES_INSP.map(r => `<option value="${r}"${(i.rol || "INSPECTOR") === r ? " selected" : ""}>${rolTxt(r)}</option>`).join("")}</select></td><td>${esc(i.nombre)}</td><td><select data-bmov="${esc(i.nombre)}" data-de="${esc(j)}">${mover(j)}</select></td></tr>`).join("")
+    l.length ? l.map((i, n) => `<tr><td class="n">${n + 1}</td><td><select data-brol="${esc(i.nombre)}">${optsRol(i.rol)}</select></td><td>${esc(i.nombre)}</td><td><select data-bmov="${esc(i.nombre)}">${mover(j)}</select></td></tr>`).join("")
       : `<tr><td colspan="4" style="text-align:center;color:#64748b">Sin integrantes</td></tr>`}</tbody></table>${
-    j ? `<button type="button" class="brig-add" data-bopen="${esc(j)}">\u2795 Agregar integrantes a esta brigada</button><div class="brig-pick" data-bpick="${esc(j)}" hidden></div>` : ""}</div>`;
+    j ? `<button type="button" class="brig-add" data-bopen="${esc(j)}">\u2795 Agregar integrantes a esta brigada</button><div class="brig-pick" hidden></div>` : ""}</div>`;
   const sin = act.filter(i => !i.brigada || !jefes.includes(i.brigada));
   const q = sinTilde(($("#brigBuscar") || {}).value || ""), ve = i => !q || sinTilde(i.nombre).includes(q) || (i.brigada && sinTilde(i.brigada).includes(q));
   $("#tBrig").innerHTML = jefes.filter(j => !q || sinTilde(j).includes(q) || act.some(i => i.brigada === j && ve(i))).map(j => card(j, orden(act.filter(i => i.brigada === j && (sinTilde(j).includes(q) || ve(i)))))).join("") + (sin.filter(ve).length ? card("", orden(sin.filter(ve))) : "")
-    || `<div class="vacio">A\u00fan no hay jefes de brigada ni inspectores. Pega tu distribuci\u00f3n desde Excel.</div>`;
+    || `<div class="vacio">A\u00fan no hay jefes de brigada ni inspectores. Sube tu Excel de personal y brigadas.</div>`;
   $("#nBrigCuenta").textContent = `${jefes.length} brigada(s) \u00b7 ${act.length - sin.length} asignado(s) \u00b7 ${sin.length} sin brigada`;
-  const cambiar = (nombre, fn, ok) => { const l2 = copiaInsp(); const x = l2.find(i => i.nombre === nombre); if (!x) return; fn(x); guardarListaInsp(l2, ok); };
-  $$("#tBrig [data-brol]").forEach(s => s.onchange = () => cambiar(s.dataset.brol, x => x.rol = s.value, `${s.dataset.brol}: ${rolTxt(s.value)}`));
+  $$("#tBrig [data-brol]").forEach(s => s.onchange = () => ponerRol(s.dataset.brol, s.value, s));
   $$("#tBrig [data-bmov]").forEach(s => s.onchange = () => { if (!s.value) return; const v = s.value === "__sin__" ? "" : s.value;
-    cambiar(s.dataset.bmov, x => x.brigada = v, v ? `${s.dataset.bmov} pas\u00f3 a la brigada de ${v}` : `${s.dataset.bmov} qued\u00f3 sin brigada`); });
-  // \u2795 Agregar integrantes: se abre la lista, se busca, se marcan uno o varios y se pulsa \u00abAgregar\u00bb
-  $$("#tBrig [data-bopen]").forEach(btn => btn.onclick = () => {
-    const j = btn.dataset.bopen, pk = btn.nextElementSibling;
-    $$("#tBrig .brig-pick").forEach(o => { if (o !== pk) { o.hidden = true; o.innerHTML = ""; } });
-    if (!pk.hidden) { pk.hidden = true; pk.innerHTML = ""; return; }
-    const cand = act.filter(i => i.brigada !== j).sort((a, b) => (!!a.brigada) - (!!b.brigada) || a.nombre.localeCompare(b.nombre, "es"));
-    pk.innerHTML = `<input class="brig-pq" placeholder="\ud83d\udd0e Escribe para buscar\u2026" autocomplete="off">
-      <div class="brig-pl">${cand.length ? cand.map(i => `<label data-q="${esc(sinTilde(i.nombre + " " + (i.brigada || "")))}"><input type="checkbox" value="${esc(i.nombre)}"><span>${esc(i.nombre)}<small>${rolTxt(i.rol)} \u00b7 ${i.brigada ? "est\u00e1 con " + esc(i.brigada) : "sin brigada"}</small></span></label>`).join("") : '<div class="vacio">No hay m\u00e1s personas en la lista.</div>'}</div>
-      <div class="brig-pf"><button type="button" class="btn-teal" data-bok disabled>Agregar</button><button type="button" class="btn-mini" data-bx>Cancelar</button><small data-bn></small></div>`;
-    pk.hidden = false;
-    const q = pk.querySelector(".brig-pq"), ok = pk.querySelector("[data-bok]"), n = pk.querySelector("[data-bn]");
-    const cuenta = () => { const c = pk.querySelectorAll(".brig-pl input:checked").length; ok.disabled = !c; ok.textContent = c ? `\u2795 Agregar (${c})` : "Agregar"; n.textContent = c ? `${c} seleccionado(s)` : "Marca una o varias personas"; };
-    q.oninput = () => { const t = sinTilde(q.value); pk.querySelectorAll(".brig-pl label").forEach(l => l.style.display = !t || l.dataset.q.includes(t) ? "" : "none"); };
-    pk.querySelectorAll(".brig-pl input").forEach(c => c.onchange = cuenta); cuenta();
-    pk.querySelector("[data-bx]").onclick = () => { pk.hidden = true; pk.innerHTML = ""; };
-    ok.onclick = () => { const sel = [...pk.querySelectorAll(".brig-pl input:checked")].map(c => c.value); if (!sel.length) return;
+    cambiarInsp(s.dataset.bmov, x => x.brigada = v, v ? `${s.dataset.bmov} pas\u00f3 a la brigada de ${v}` : `${s.dataset.bmov} qued\u00f3 sin brigada`); });
+  $$("#tBrig [data-bopen]").forEach(btn => btn.onclick = () => { const j = btn.dataset.bopen;
+    abrirPicker(btn, act.filter(i => i.brigada !== j).sort((a, b) => (!!a.brigada) - (!!b.brigada) || a.nombre.localeCompare(b.nombre, "es")), dondeEsta, sel => {
       const l2 = copiaInsp(); l2.forEach(i => { if (sel.includes(i.nombre)) { i.brigada = j; i.activo = true; } });
-      guardarListaInsp(l2, sel.length === 1 ? `${sel[0]} agregado a la brigada de ${j}` : `${sel.length} personas agregadas a la brigada de ${j}`); };
-    q.focus();
-  });
+      guardarListaInsp(l2, sel.length === 1 ? `${sel[0]} agregado a la brigada de ${j}` : `${sel.length} personas agregadas a la brigada de ${j}`); }); });
 }
-// Lee el cuadro copiado de Excel: filas \u00abJefe de Brigada | nombre\u00bb y \u00abN\u00b0 | Inspector/Fumigador | nombre\u00bb
+/* ---- lectura del Excel ---- */
+const esNum = x => /^\d+$/.test(String(x == null ? "" : x).trim());
+// Cuadros de brigada: \u00abJefe de Brigada | nombre\u00bb y \u00abN\u00b0 | Inspector/Fumigador | nombre\u00bb
 function parsearBrigadas(txt) {
   const out = [], jefeCol = {}; let ultimo = "";
   String(txt || "").split(/\r?\n/).forEach(line => {
     const c = line.split("\t").map(x => x.trim());
-    // \u00abJefe de Brigada | nombre\u00bb con la celda de la izquierda vac\u00eda (en la lista de la izquierda dice el mes, esa no cuenta)
+    // la celda de la izquierda debe estar vac\u00eda (en la lista de la izquierda dice el mes, esa no cuenta)
     c.forEach((v, i) => { if (sinTilde(v) === "JEFE DE BRIGADA" && normName(c[i + 1]) && (i === 0 || !c[i - 1])) { jefeCol[i] = c[i + 1]; ultimo = c[i + 1]; } });
-    // \u00abN\u00b0 | Inspector o Fumigador | nombre\u00bb: a la izquierda debe estar el n\u00famero de orden
     c.forEach((v, i) => { const t = sinTilde(v);
-      if ((t.startsWith("INSPECTOR") || t.startsWith("FUMIGADOR")) && normName(c[i + 1]) && (i === 0 || /^\d+$/.test(String(c[i - 1]).trim()))) {
+      if ((t.startsWith("INSPECTOR") || t.startsWith("FUMIGADOR")) && normName(c[i + 1]) && (i === 0 || esNum(c[i - 1]))) {
         let j = jefeCol[i]; if (j == null) { const ks = Object.keys(jefeCol).map(Number).filter(k => k <= i).sort((a, b) => b - a); j = ks.length ? jefeCol[ks[0]] : ultimo; }
-        out.push({ jefe: j || "", rol: t.startsWith("FUMIG") ? "FUMIGADOR" : "INSPECTOR", nombre: normName(c[i + 1]) }); } });
+        out.push({ jefe: j || "", rol: t.startsWith("FUMIG") ? "FUMIGADOR" : "INSPECTOR", nombre: normName(c[i + 1]), fuente: "brigada" }); } });
+  });
+  return out;
+}
+// Listas: encabezado \u00abLISTA DE VIGILANCIA / OVITRAMPA / FUMIGADORES / MONITOREO / INSPECTORES\u2026\u00bb y debajo \u00abN\u00b0 | (mes) | nombre\u00bb
+function rolDeLista(t) {
+  t = sinTilde(t).replace(/\s+/g, " ").trim();
+  if (/^JEFE/.test(t)) return null;
+  if (/^INSPECTOR/.test(t)) return "INSPECTOR";
+  if (/^FUMIGA/.test(t)) return "FUMIGADOR";
+  if (/^VIGILANCIA/.test(t)) return "VIGILANCIA";
+  if (/^OVITRAMPA/.test(t)) return "OVITRAMPA";
+  if (/^MONITOREO/.test(t)) return "MONITOREO";
+  return t.replace(/ES$/, "").replace(/S$/, "") || null;
+}
+function parsearListas(txt) {
+  const out = [], col = {};
+  String(txt || "").split(/\r?\n/).forEach(line => {
+    const c = line.split("\t").map(x => x.trim());
+    c.forEach((v, i) => { const m = sinTilde(v).match(/^LISTA DE (.+)$/); if (m) col[i] = rolDeLista(m[1]); });
+    Object.keys(col).forEach(k => { const i = +k, r = col[i]; if (!r) return; const v = normName(c[i]);
+      if (!v || /^(LISTA DE|TOTAL)/.test(sinTilde(v)) || esNum(v)) return;
+      if (!(esNum(c[i - 1]) || (esNum(c[i - 2]) && !esNum(c[i - 1]) && c[i - 1] && !/^(INSPECTOR|FUMIGADOR)/.test(sinTilde(c[i - 1]))))) return;
+      out.push({ jefe: "", rol: r, nombre: v, fuente: "lista" }); });
+  });
+  return out;
+}
+const leerCuadro = txt => [...parsearBrigadas(txt), ...parsearListas(txt)];
+// Junta a la misma persona aunque est\u00e9 en varias hojas o escrita un poco distinto
+function combinarPersonal(l) {
+  const out = [];
+  [...l.filter(e => e.fuente === "brigada"), ...l.filter(e => e.fuente !== "brigada")].forEach(e => {
+    const k = claveInsp(e.nombre);
+    let m = out.find(o => o.k === k) || out.find(o => mismaPersona(o.nombre, e.nombre));
+    if (!m) { out.push(Object.assign({ k, otras: [], nota: "" }, e)); return; }
+    if (e.nombre !== m.nombre && !m.otras.includes(e.nombre)) {
+      // se queda el nombre m\u00e1s completo
+      if (e.nombre.split(" ").length > m.nombre.split(" ").length) { m.otras.push(m.nombre); m.nombre = e.nombre; m.k = k; } else m.otras.push(e.nombre); }
+    if (e.jefe && !m.jefe) m.jefe = e.jefe;
+    if (e.rol !== m.rol) m.nota = `En la lista de ${listaTxt(e.rol).toLowerCase()} tambi\u00e9n figura`;
   });
   return out;
 }
 let BRIG_PREV = [];
 function revisarPegado(lista) {
-  const l = Array.isArray(lista) ? lista : parsearBrigadas($("#brigTxt").value);
-  l.forEach((x, n) => x.o = n); l.sort((a, b) => claveInsp(a.jefe).localeCompare(claveInsp(b.jefe)) || a.o - b.o);
-  if (!l.length) { $("#brigPrev").innerHTML = `<div class="banner err">No se encontraron filas de Inspector o Fumigador. Copia el cuadro completo desde Excel, incluida la fila \u00abJefe de Brigada\u00bb.</div>`; return; }
-  const conUser = new Set(jefesUsuarios().map(claveInsp)), vistos = new Set();
-  BRIG_PREV = l.map(p => { const jefe = jefeOficial(p.jefe), ofi = oficialInsp(p.nombre), par = ofi ? "" : parecidoInsp(p.nombre);
-    const k = claveInsp(p.nombre), rep = vistos.has(k); vistos.add(k); return Object.assign({}, p, { jefe, ofi, par, rep, sinUser: jefe && !conUser.has(claveInsp(jefe)) }); });
-  const jefes = [...new Set(BRIG_PREV.map(p => p.jefe))];
-  $("#brigPrev").innerHTML = `<p class="sub" style="margin-top:12px"><b>${BRIG_PREV.length}</b> integrante(s) en <b>${jefes.length}</b> brigada(s). Revisa y pulsa \u00abAplicar\u00bb. Donde dice \u00abParecido\u00bb, deja el check si es la misma persona.</p>
-    <div class="tabla brig-prev"><table><thead><tr><th class="izq">Jefe de brigada</th><th>Rol</th><th class="izq">Nombre</th><th class="izq">En el sistema</th></tr></thead><tbody>${BRIG_PREV.map((p, n) => `<tr><td class="izq">${esc(p.jefe || "\u2014")}${p.sinUser ? ' <small class="plazo">\u26a0\ufe0f sin usuario</small>' : ""}</td><td>${rolTxt(p.rol)}</td><td class="nom">${esc(p.nombre)}</td><td class="izq">${
-      p.rep ? '<span class="tag t-gr">Repetido en el cuadro (se toma el primero)</span>' : p.ofi ? `<span class="tag" style="background:#dcfce7;color:#166534">Ya est\u00e1${p.ofi !== p.nombre ? ": " + esc(p.ofi) : ""}</span>` : p.par ? `<label style="font-weight:400"><input type="checkbox" data-bpar="${n}" checked> Parecido: es <b>${esc(p.par)}</b></label>` : '<span class="tag t-am">Nuevo</span>'}</td></tr>`).join("")}</tbody></table></div>
-    <div class="inf-bar"><button class="btn-teal" type="button" id="brigAplicar">\u2705 Aplicar distribuci\u00f3n</button></div>`;
+  const l = combinarPersonal(lista || []);
+  if (!l.length) { $("#brigPrev").innerHTML = `<div class="banner err">No se encontraron personas. Revisa que el cuadro tenga los encabezados \u00abJefe de Brigada\u00bb o \u00abLISTA DE \u2026\u00bb.</div>`; return; }
+  const conUser = new Set(jefesUsuarios().map(claveInsp));
+  BRIG_PREV = l.map(p => { const jefe = p.jefe ? jefeOficial(p.jefe) : "", ofi = oficialInsp(p.nombre) || p.otras.map(oficialInsp).find(Boolean) || "", par = ofi ? "" : parecidoInsp(p.nombre);
+    return Object.assign({}, p, { jefe, ofi, par, sinUser: jefe && !conUser.has(claveInsp(jefe)) }); });
+  const ordR = r => { const i = ROLES_BASE.indexOf(r); return i < 0 ? 99 : i; };
+  BRIG_PREV.sort((a, b) => ordR(a.rol) - ordR(b.rol) || claveInsp(a.jefe).localeCompare(claveInsp(b.jefe)) || a.nombre.localeCompare(b.nombre, "es"));
+  const cnt = {}; BRIG_PREV.forEach(p => cnt[p.rol] = (cnt[p.rol] || 0) + 1);
+  const jefes = [...new Set(BRIG_PREV.map(p => p.jefe).filter(Boolean))];
+  $("#brigPrev").innerHTML = `<p class="sub" style="margin-top:12px"><b>${BRIG_PREV.length}</b> persona(s): ${Object.keys(cnt).map(r => `${esc(listaTxt(r).toLowerCase())} <b>${cnt[r]}</b>`).join(" \u00b7 ")}${jefes.length ? ` \u00b7 en <b>${jefes.length}</b> brigada(s)` : ""}. Revisa y pulsa \u00abAplicar\u00bb. Donde dice \u00abParecido\u00bb, deja el check si es la misma persona.</p>
+    <div class="tabla brig-prev"><table><thead><tr><th>Lista</th><th class="izq">Brigada (jefe)</th><th class="izq">Nombre</th><th class="izq">En el sistema</th></tr></thead><tbody>${BRIG_PREV.map((p, n) => `<tr><td>${esc(rolTxt(p.rol))}</td><td class="izq">${esc(p.jefe || "\u2014")}${p.sinUser ? ' <small class="plazo">\u26a0\ufe0f sin usuario</small>' : ""}</td><td class="nom">${esc(p.nombre)}${p.otras.length ? `<br><small class="plazo">Tambi\u00e9n escrito: ${p.otras.map(esc).join(" \u00b7 ")}</small>` : ""}${p.nota ? `<br><small class="plazo">\u2139\ufe0f ${esc(p.nota)}</small>` : ""}</td><td class="izq">${
+      p.ofi ? `<span class="tag" style="background:#dcfce7;color:#166534">Ya est\u00e1${p.ofi !== p.nombre ? ": " + esc(p.ofi) : ""}</span>` : p.par ? `<label style="font-weight:400"><input type="checkbox" data-bpar="${n}" checked> Parecido: es <b>${esc(p.par)}</b></label>` : '<span class="tag t-am">Nuevo</span>'}</td></tr>`).join("")}</tbody></table></div>
+    <div class="inf-bar"><button class="btn-teal" type="button" id="brigAplicar">\u2705 Aplicar</button><button class="btn-mini" type="button" id="brigPrevX">Cancelar</button></div>`;
   $("#brigAplicar").onclick = aplicarPegado;
+  $("#brigPrevX").onclick = () => { $("#brigPrev").innerHTML = ""; $("#brigHojaBox").hidden = true; $("#brigFile").value = ""; };
 }
 function aplicarPegado() {
   const l2 = copiaInsp(), por = k => l2.find(i => claveInsp(i.nombre) === k || (i.alias || []).some(a => claveInsp(a) === k));
   let nuevos = 0, act = 0;
-  BRIG_PREV.forEach((p, n) => { if (p.rep) return;
+  BRIG_PREV.forEach((p, n) => {
     const chk = $(`#brigPrev [data-bpar="${n}"]`);
     let x = p.ofi ? l2.find(i => i.nombre === p.ofi) : (p.par && chk && chk.checked ? l2.find(i => i.nombre === p.par) : por(claveInsp(p.nombre)));
-    if (x) { if (!p.ofi && p.par && claveInsp(p.nombre) !== claveInsp(x.nombre)) x.alias.push(p.nombre); x.rol = p.rol; if (p.jefe) x.brigada = p.jefe; x.activo = true; act++; }
-    else { l2.push({ nombre: p.nombre, activo: true, alias: [], rol: p.rol, brigada: p.jefe, agregadoPor: "" }); nuevos++; } });
-  guardarListaInsp(l2, `Distribuci\u00f3n aplicada: ${nuevos} nuevo(s), ${act} actualizado(s)`, () => { $("#brigPegar").hidden = true; $("#brigHojaBox").hidden = true; $("#brigTxt").value = ""; $("#brigPrev").innerHTML = ""; $("#brigFile").value = ""; });
+    const otras = [p.nombre, ...p.otras];
+    if (x) { otras.forEach(o => { if (claveInsp(o) !== claveInsp(x.nombre) && !x.alias.some(a => claveInsp(a) === claveInsp(o))) x.alias.push(o); });
+      x.rol = p.rol; if (p.jefe) x.brigada = p.jefe; else if (!esBrig(p.rol)) x.brigada = ""; x.activo = true; act++; }
+    else { l2.push({ nombre: p.nombre, activo: true, alias: p.otras.filter(o => claveInsp(o) !== claveInsp(p.nombre)), rol: p.rol, brigada: esBrig(p.rol) ? p.jefe : "", agregadoPor: "" }); nuevos++; } });
+  guardarListaInsp(l2, `Listo: ${nuevos} nuevo(s), ${act} actualizado(s)`, () => { $("#brigPegar").hidden = true; $("#brigHojaBox").hidden = true; $("#brigTxt").value = ""; $("#brigPrev").innerHTML = ""; $("#brigFile").value = ""; });
 }
-// Lee el Excel de brigadas tal cual (elige sola la hoja que tiene el cuadro de brigadas)
+// Lee el Excel tal cual: por defecto junta todas las hojas visibles (listas + brigadas)
 let BRIG_WB = null;
 const tsvHoja = ws => XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" }).map(r => r.map(v => String(v).replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
+const hojasVisibles = wb => wb.SheetNames.filter((n, i) => !((wb.Workbook || {}).Sheets || [])[i] || !wb.Workbook.Sheets[i].Hidden);
 async function subirExcelBrigadas(e) {
   const f = e.target.files[0]; if (!f) return;
   if (!window.XLSX) await cargarLib("xlsx"); if (!window.XLSX) return toast("No carg\u00f3 el lector de Excel; revisa tu internet");
   try { BRIG_WB = XLSX.read(await f.arrayBuffer(), { type: "array" }); } catch (x) { return toast("No se pudo leer el Excel"); }
-  const vis = BRIG_WB.SheetNames.filter((n, i) => !((BRIG_WB.Workbook || {}).Sheets || [])[i] || !BRIG_WB.Workbook.Sheets[i].Hidden);
-  const cuenta = n => parsearBrigadas(tsvHoja(BRIG_WB.Sheets[n])).length;
-  const mejor = vis.map(n => [n, cuenta(n)]).sort((a, b) => b[1] - a[1])[0];
-  $("#brigHoja").innerHTML = vis.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join(""); if (mejor) $("#brigHoja").value = mejor[0];
+  const vis = hojasVisibles(BRIG_WB).filter(n => leerCuadro(tsvHoja(BRIG_WB.Sheets[n])).length);
+  $("#brigHoja").innerHTML = `<option value="__todas__">Todas las hojas (listas + brigadas)</option>` + vis.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
   $("#brigHojaBox").hidden = false; $("#brigPegar").hidden = true;
   leerHojaBrigadas();
 }
-function leerHojaBrigadas() { if (!BRIG_WB) return; revisarPegado(parsearBrigadas(tsvHoja(BRIG_WB.Sheets[$("#brigHoja").value]))); }
+function leerHojaBrigadas() {
+  if (!BRIG_WB) return; const h = $("#brigHoja").value;
+  const hojas = h === "__todas__" ? hojasVisibles(BRIG_WB) : [h];
+  revisarPegado(hojas.flatMap(n => leerCuadro(tsvHoja(BRIG_WB.Sheets[n]))));
+}
+const ventanaImp = (titulo, cuerpo) => { const w = window.open("", "_blank"); if (!w) return toast("Permite las ventanas emergentes para imprimir");
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${titulo}</title><style>
+    body{font-family:Arial,sans-serif;margin:14px;color:#111}h1{font-size:16px;text-align:center;margin:0 0 12px}
+    .g{display:grid;grid-template-columns:1fr 1fr;gap:16px 22px;align-items:start}table{border-collapse:collapse;width:100%;font-size:12px;break-inside:avoid}
+    th,td{border:1px solid #333;padding:3px 6px}th{background:#fde047}td{background:#fdf2e3}td.n{background:#fff;text-align:center;font-weight:700;width:24px}td.c{text-align:center}
+    @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><h1>${titulo}</h1>${cuerpo}
+    <script>setTimeout(function(){window.print()},300)<\/script></body></html>`); w.document.close(); };
 function imprimirBrigadas() {
-  const act = INSP.filter(i => i.activo), jefes = listaJefes().filter(j => act.some(i => i.brigada === j));
+  const act = INSP.filter(i => i.activo && esBrig(i.rol)), jefes = listaJefes().filter(j => act.some(i => i.brigada === j));
   if (!jefes.length) return toast("No hay brigadas para imprimir");
   const tb = j => { const l = act.filter(i => i.brigada === j).sort((a, b) => (a.rol === "FUMIGADOR") - (b.rol === "FUMIGADOR") || a.nombre.localeCompare(b.nombre, "es"));
     return `<table><tr><th rowspan="2">N\u00b0</th><th>ROL</th><th>NOMBRE Y APELLIDOS</th></tr><tr><th>Jefe de Brigada</th><th>${esc(j)}</th></tr>${l.map((i, n) => `<tr><td class="n">${n + 1}</td><td>${rolTxt(i.rol)}</td><td class="c">${esc(i.nombre)}</td></tr>`).join("")}</table>`; };
-  const w = window.open("", "_blank"); if (!w) return toast("Permite las ventanas emergentes para imprimir");
-  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Distribuci\u00f3n por brigada</title><style>
-    body{font-family:Arial,sans-serif;margin:14px;color:#111}h1{font-size:16px;text-align:center;margin:0 0 12px}
-    .g{display:grid;grid-template-columns:1fr 1fr;gap:16px 22px}table{border-collapse:collapse;width:100%;font-size:12px;break-inside:avoid}
-    th,td{border:1px solid #333;padding:3px 6px}th{background:#fde047}td{background:#fdf2e3}td.n{background:#fff;text-align:center;font-weight:700;width:24px}td.c{text-align:center}
-    @media print{*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}</style></head><body><h1>DISTRIBUCI\u00d3N DE PERSONAL POR BRIGADA</h1><div class="g">${jefes.map(tb).join("")}</div>
-    <script>setTimeout(function(){window.print()},300)<\/script></body></html>`);
-  w.document.close();
+  ventanaImp("DISTRIBUCI\u00d3N DE PERSONAL POR BRIGADA", `<div class="g">${jefes.map(tb).join("")}</div>`);
+}
+function imprimirListas() {
+  const act = INSP.filter(i => i.activo), jefes = listaJefes(), roles = rolesTodos().filter(r => act.some(i => (i.rol || "INSPECTOR") === r));
+  if (!act.length) return toast("No hay personal para imprimir");
+  const tb = (tit, l) => `<table><tr><th>N\u00ba</th><th>LISTA DE ${esc(tit.toUpperCase())}</th><th>CANT.</th></tr>${l.map((x, n) => `<tr><td class="n">${n + 1}</td><td>${esc(x)}</td><td class="c">1</td></tr>`).join("")}<tr><th colspan="2">TOTAL</th><th>${l.length}</th></tr></table>`;
+  const res = `<table style="max-width:360px;margin:0 0 16px"><tr><th colspan="2">DISTRIBUCI\u00d3N DEL PERSONAL</th></tr><tr><td>JEFE DE BRIGADA</td><td class="c">${jefes.length}</td></tr>${roles.map(r => `<tr><td>${esc(listaTxt(r).toUpperCase())}</td><td class="c">${act.filter(i => (i.rol || "INSPECTOR") === r).length}</td></tr>`).join("")}<tr><th>TOTAL</th><th>${jefes.length + act.length}</th></tr></table>`;
+  ventanaImp("PERSONAL CONTROL VECTORIAL", res + `<div class="g">${tb("Jefes de brigada", jefes)}${roles.map(r => tb(listaTxt(r), act.filter(i => (i.rol || "INSPECTOR") === r).map(i => i.nombre).sort((a, b) => a.localeCompare(b, "es")))).join("")}</div>`);
 }
 
 /* =====================================================================
