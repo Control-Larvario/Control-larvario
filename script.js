@@ -1112,6 +1112,8 @@ function excelInformes() {
 let INSP = [];          // [{ nombre, activo, alias: [otras formas en que lo escribieron] }]
 let INSP_OK = false;    // el servidor ya tiene la lista de inspectores
 let INSP_ERR = "";
+let INSP_BRIG = true;   // el servidor ya guarda rol y brigada (Codigo.gs nuevo)
+const srvBrig = l => !(l || []).length || (l || []).some(i => i && Object.prototype.hasOwnProperty.call(i, "brigada"));
 let MAPA_INSP = {};     // clave -> nombre oficial
 // Clave para comparar nombres: sin tildes, sin signos y sin importar el orden de las palabras
 function claveInsp(s) { return sinTilde(s).replace(/[^A-Z0-9 ]/g, " ").split(" ").filter(Boolean).sort().join(" "); }
@@ -1167,6 +1169,7 @@ async function cargarInspectores() {
   try {
     const r = await api("listInspectores");
     INSP_OK = !!r.ok; INSP_ERR = r.ok ? "" : (r.error || "Error");
+    if (r.ok) INSP_BRIG = srvBrig(r.inspectores);
     INSP = r.ok ? (validarListaInsp(r.inspectores || []).lista || []) : [];
     if (r.ok) { try { localStorage.setItem(kc, JSON.stringify(INSP)); } catch (x) {} }
   } catch (e) {
@@ -1259,6 +1262,9 @@ async function guardarListaInsp(lista, ok, luego) {
   try {
     const r = await api("setInspectores", { inspectores: v.lista });
     if (!r.ok) return toast(r.error === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene la lista de inspectores (falta pegar Inspectores.gs)." : r.error);
+    if (v.lista.some(i => i.brigada || i.rol === "FUMIGADOR") && !srvBrig(r.inspectores)) { INSP_BRIG = false; pintarInspectores();
+      alert("No se guard\u00f3 la brigada ni el rol.\n\nTu Apps Script todav\u00eda tiene el Codigo.gs anterior. Pega el Codigo.gs nuevo, ejecuta \u00abinstalar\u00bb y publica una Nueva versi\u00f3n (Implementar > Gestionar implementaciones > Editar > Nueva versi\u00f3n)."); }
+    else if (r.inspectores) INSP_BRIG = srvBrig(r.inspectores);
     INSP = validarListaInsp(r.inspectores || v.lista).lista; INSP_OK = true; INSP_ERR = ""; armarMapaInsp();
     INF = unificarNombresInsp(INF);
     if (luego) luego();
@@ -1267,7 +1273,7 @@ async function guardarListaInsp(lista, ok, luego) {
 }
 function pintarInspectores() {
   if (!$("#v-inspectores")) return;
-  $("#nAviso").innerHTML = INSP_OK ? "" : `<div class="banner err">${INSP_ERR === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene la lista de inspectores. En Apps Script agrega el archivo Inspectores.gs, a\u00f1ade la l\u00ednea indicada en doPost y publica una nueva versi\u00f3n (ver LEEME_INSTALACION.txt). Mientras tanto, los nombres parecidos igual se muestran juntos." : "No se pudo cargar la lista de inspectores: " + esc(INSP_ERR)}</div>`;
+  $("#nAviso").innerHTML = INSP_OK ? (INSP_BRIG ? "" : `<div class="banner err">\u26a0\ufe0f Tu Apps Script tiene el Codigo.gs anterior: la distribuci\u00f3n por brigada y el rol (inspector/fumigador) NO se guardan. Pega el Codigo.gs nuevo en Apps Script, ejecuta \u00abinstalar\u00bb y publica una Nueva versi\u00f3n (Implementar > Gestionar implementaciones > \u270f\ufe0f Editar > Nueva versi\u00f3n > Implementar).</div>`) : `<div class="banner err">${INSP_ERR === "Acci\u00f3n desconocida" ? "El servidor todav\u00eda no tiene la lista de inspectores. En Apps Script agrega el archivo Inspectores.gs, a\u00f1ade la l\u00ednea indicada en doPost y publica una nueva versi\u00f3n (ver LEEME_INSTALACION.txt). Mientras tanto, los nombres parecidos igual se muestran juntos." : "No se pudo cargar la lista de inspectores: " + esc(INSP_ERR)}</div>`;
   // informes y formas de escribir de cada inspector
   const uso = {};
   INF.forEach(i => { const o = oficialInsp(i.inspector); if (!o) return; const x = uso[o] = uso[o] || { n: 0, formas: new Set(), ult: "" };
