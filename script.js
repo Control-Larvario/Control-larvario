@@ -1360,7 +1360,7 @@ const ROL_JEFE = "JEFE DE BRIGADA";
 const esJefeRol = r => /^JEFE/.test(sinTilde(r || ""));
 // listas de personal (los jefes de brigada van en su propia lista, no como un rol m\u00e1s)
 function rolesTodos() { const u = [...new Set(INSP.map(i => i.rol || "INSPECTOR"))].filter(r => !esJefeRol(r)); return [...ROLES_BASE, ...u.filter(r => !ROLES_BASE.includes(r)).sort()]; }
-const optsRol = actual => [...rolesTodos(), ROL_JEFE].map(r => `<option value="${esc(r)}"${(esJefeRol(actual) ? ROL_JEFE : (actual || "INSPECTOR")) === r ? " selected" : ""}>${esc(esJefeRol(r) ? "Jefe de brigada" : rolTxt(r))}</option>`).join("") + `<option value="__nuevo__">\u2795 Nuevo rol\u2026</option><option value="__baja__">\ud83d\udeab Cortar contrato\u2026</option>`;
+const optsRol = actual => [...rolesTodos(), ROL_JEFE].map(r => `<option value="${esc(r)}"${(esJefeRol(actual) ? ROL_JEFE : (actual || "INSPECTOR")) === r ? " selected" : ""}>${esc(esJefeRol(r) ? "Jefe de brigada" : rolTxt(r))}</option>`).join("") + `<option value="__nuevo__">\u2795 Nuevo rol\u2026</option><option value="__baja__">\ud83d\udeab Cortar contrato\u2026</option><option value="__borrar__">\ud83d\uddd1\ufe0f Eliminar de la lista (registrado por error)</option>`;
 const BRIG_CSS = `
 .brig-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px;margin-top:12px}
 @media(max-width:520px){.brig-grid{grid-template-columns:1fr}}
@@ -1414,7 +1414,20 @@ function jefeOficial(n) {
 const copiaInsp = () => INSP.map(i => Object.assign({}, i, { alias: [...(i.alias || [])] }));
 function cambiarInsp(nombre, fn, ok) { const l2 = copiaInsp(); const x = l2.find(i => i.nombre === nombre); if (!x) return; fn(x); guardarListaInsp(l2, ok); }
 // Cambia el rol (o crea uno nuevo). Si deja de ser de brigada, sale de su brigada.
+// Elimina a alguien de la lista de personal (solo si no tiene informes; si los tiene, se usa \u00abCortar contrato\u00bb)
+function borrarPersona(nombre, sel, volver) {
+  const k = claveInsp(nombre), x = INSP.find(i => claveInsp(i.nombre) === k || (i.alias || []).some(a => claveInsp(a) === k));
+  const user = (USERS || []).find(u => u.activo && claveInsp(u.nombre) === k);
+  if (!x) { volver(); return alert(`${nombre} figura como jefe porque ${user ? "tiene un usuario con rol \u00abJefe de brigada\u00bb. Elim\u00ednalo o c\u00e1mbiale el rol en la pesta\u00f1a Usuarios." : "tiene integrantes en su brigada. P\u00e1salos a otra brigada o c\u00e1mbiale el rol con este selector."}`); }
+  const nInf = INF.filter(i => !i.pend && claveInsp(i.inspector) === claveInsp(x.nombre)).length;
+  if (nInf) { volver(); return alert(`${x.nombre} tiene ${nInf} informe(s) registrados, as\u00ed que no se puede eliminar.\n\nUsa \u00ab\ud83d\udeab Cortar contrato\u2026\u00bb para sacarlo de las listas guardando la fecha y el motivo.`); }
+  const miem = INSP.filter(i => i.activo && esBrig(i.rol) && i.brigada === x.nombre);
+  if (!confirm(`\u00bfEliminar a ${x.nombre} de la lista de personal?\n\n\u00dasalo solo si se registr\u00f3 por error.${miem.length ? `\nSus ${miem.length} integrante(s) quedar\u00e1n \u00absin brigada\u00bb.` : ""}${user ? "\n\nOjo: todav\u00eda tiene un usuario en la pesta\u00f1a Usuarios." : ""}`)) return volver();
+  const l2 = copiaInsp().filter(i => i.nombre !== x.nombre); l2.forEach(i => { if (i.activo && esBrig(i.rol) && i.brigada === x.nombre) i.brigada = ""; });
+  guardarListaInsp(l2, `${x.nombre} eliminado de la lista`);
+}
 function ponerRol(nombre, r, sel) {
+  if (r === "__borrar__") return borrarPersona(nombre, sel, () => { if (sel) sel.value = (INSP.find(i => i.nombre === nombre) || {}).rol || "INSPECTOR"; });
   if (r === "__baja__") return darDeBaja(nombre, sel);
   if (r === "__nuevo__") { r = normName(prompt("Nombre del nuevo rol o lista (ej.: LARVICIDA, DIGITADOR\u2026):") || ""); if (!r) { if (sel) sel.value = (INSP.find(i => i.nombre === nombre) || {}).rol || "INSPECTOR"; return; } }
   if (esJefeRol(r)) r = ROL_JEFE;
@@ -1484,6 +1497,7 @@ function montarBrigadas() {
 async function cambiarJefe(j, valor, sel) {
   const volver = () => { if (sel) sel.value = ROL_JEFE; };
   if (!valor || valor === ROL_JEFE) return volver();
+  if (valor === "__borrar__") return borrarPersona(j, sel, volver);
   const k = claveInsp(j), user = (USERS || []).find(u => u.rol === "JEFE" && u.activo && claveInsp(u.nombre) === k);
   const miem = INSP.filter(i => i.activo && esBrig(i.rol) && i.brigada === j);
   const notaMiem = miem.length ? `\n\nSus ${miem.length} integrante(s) quedar\u00e1n \u00absin brigada\u00bb (luego los pasas a otra brigada).` : "";
