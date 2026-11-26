@@ -41,6 +41,10 @@ const hoyTxt = `${hoy.getFullYear()}-${pad(hoy.getMonth() + 1)}-${pad(hoy.getDat
 const mesTxt = k => `${MESES[+k.slice(5) - 1]} ${k.slice(0, 4)}`;
 const fechaPe = f => f ? f.split("-").reverse().join("/") : "";
 const actTxt = a => a === "MONITOREO" ? "Monitoreo" : "Supervisi\u00f3n";
+// Roles de usuario: el Monitor trabaja igual que el jefe de brigada (registra y hace informes), pero no cuenta como jefe ni tiene brigada
+const ROLES_USR = { ADMIN: "Administrador", JEFE: "Jefe de brigada", MONITOR: "Monitor" };
+const rolUsrTxt = r => ROLES_USR[r] || "Jefe de brigada";
+const rolUsrOk = r => ROLES_USR[r] ? r : "JEFE";
 function toast(t) { const e = $("#toast"); if (!e) return alert(t); e.textContent = t; e.classList.add("on"); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove("on"), 2800); }
 // Fecha y hora l\u00edmite para editar: suma HORAS_EDICION horas saltando los d\u00edas no h\u00e1biles (hora de Lima, UTC-5)
 function limiteEdicion(creado) {
@@ -161,10 +165,10 @@ const Demo = (() => {
         if (String(p.clave || "").length < 6) return { ok: false, error: "La contrase\u00f1a debe tener al menos 6 caracteres." };
         if (!normName(p.nombre)) return { ok: false, error: "Escribe los nombres y apellidos." };
         if (find(u)) return { ok: false, error: "Ese usuario ya existe." };
-        d.usuarios.push({ usuario: u, nombre: normName(p.nombre), dni: String(p.dni || "").trim(), rol: p.rol === "ADMIN" ? "ADMIN" : "JEFE", activo: true, clave: p.clave, creado: hoyTxt }); save(d); return { ok: true }; }
+        d.usuarios.push({ usuario: u, nombre: normName(p.nombre), dni: String(p.dni || "").trim(), rol: rolUsrOk(p.rol), activo: true, clave: p.clave, creado: hoyTxt }); save(d); return { ok: true }; }
       case "updateUser": { const u = find(p.usuario); if (!u) return { ok: false, error: "No existe el usuario." };
         if (p.activo != null) u.activo = !!p.activo; if (p.clave) { if (String(p.clave).length < 6) return { ok: false, error: "La contrase\u00f1a debe tener al menos 6 caracteres." }; u.clave = p.clave; }
-        if (p.rol) u.rol = p.rol; if (p.nombre) u.nombre = normName(p.nombre); if (p.dni != null) u.dni = p.dni; save(d); return { ok: true }; }
+        if (p.rol) u.rol = rolUsrOk(p.rol); if (p.nombre) u.nombre = normName(p.nombre); if (p.dni != null) u.dni = p.dni; save(d); return { ok: true }; }
       case "setMetas": d.metas = d.metas.filter(m => m.mes !== p.mes).concat((p.metas || []).filter(m => m.meta !== "" && m.meta != null).map(m => ({ mes: p.mes, jefe: normName(m.jefe), meta: num(m.meta) }))); save(d); return { ok: true };
       case "importRecords": { const ids = new Set(d.registros.map(r => r.id)); const byN = {}; d.usuarios.forEach(u => byN[u.nombre] = u.usuario); let n = 0;
         (p.registros || []).forEach(x => { if (!x.id || ids.has(x.id)) return; d.registros.push(Object.assign({ id: x.id }, fix(x), { jefe: normName(x.jefe), usuario: byN[normName(x.jefe)] || "", registrado: new Date().toISOString() })); ids.add(x.id); n++; });
@@ -223,7 +227,7 @@ async function iniciarDashboard() {
   const libs = YO.rol === "ADMIN" ? cargarLib("chart") : null;
   if (YO.rol === "ADMIN") cargarLib("xlsx");
   { const c = document.createElement("div"); c.id = "colaAviso"; $("#aviso").after(c); }
-  $("#quien").innerHTML = `${esc(YO.nombre)} <small>\u00b7 ${YO.rol === "ADMIN" ? "Administrador" : "Jefe de brigada"}</small>`;
+  $("#quien").innerHTML = `${esc(YO.nombre)} <small>\u00b7 ${rolUsrTxt(YO.rol)}</small>`;
   if (!CONFIG.API_URL) aviso("Modo demostraci\u00f3n: los datos se guardan solo en este navegador. Para usarlo con los jefes de brigada, configura API_URL en script.js.");
   const tabs = YO.rol === "ADMIN" ? TABS_ADMIN : TABS_JEFE;
   $("#tabs").innerHTML = tabs.map(([k, t]) => `<a href="#${k}" data-t="${k}">${t}</a>`).join("");
@@ -470,7 +474,7 @@ function descargarExcel(tipo) {
   else if (tipo === "mensual") { const ks = [...new Set(filtrar(f, true).map(r => r.mes))].sort(); const rs = filtrar(f, true); const by = agrupar(rs, "jefe");
     libro([["Consolidado mensual", [["Consolidado mensual de viviendas inspeccionadas (y % de la meta)"], [], ["JEFE DE BRIGADA", ...ks.flatMap(k => [mesTxt(k), "% meta"]), "TOTAL"], ...Object.keys(by).sort().map(j => { let t = 0; const c = ks.flatMap(k => { const v = sumar(by[j].filter(r => r.mes === k), "monitoreadas"), me = metaDe(j, [k]); t += v; return [v, me ? Math.round(v / me * 1000) / 10 : ""]; }); return [j, ...c, t]; })]]], `Consolidado_mensual_${sello}.xlsx`); }
   else if (tipo === "registros") libro([["Registros", [CAB_REG, ...[...recs].sort((a, b) => a.fecha.localeCompare(b.fecha)).map(filaReg)]]], `Registros_${sello}.xlsx`);
-  else if (tipo === "usuarios") libro([["Usuarios", [["USUARIO", "NOMBRES Y APELLIDOS", "DNI", "ROL", "ESTADO", "CREADO"], ...USERS.map(u => [u.usuario, u.nombre, u.dni, u.rol === "ADMIN" ? "Administrador" : "Jefe de brigada", u.activo ? "Activo" : "Desactivado", u.creado])]]], `Usuarios_${sello}.xlsx`);
+  else if (tipo === "usuarios") libro([["Usuarios", [["USUARIO", "NOMBRES Y APELLIDOS", "DNI", "ROL", "ESTADO", "CREADO"], ...USERS.map(u => [u.usuario, u.nombre, u.dni, rolUsrTxt(u.rol), u.activo ? "Activo" : "Desactivado", u.creado])]]], `Usuarios_${sello}.xlsx`);
 }
 
 /* =====================================================================
@@ -509,7 +513,7 @@ function jefeActual() {
 function pintarRegistrar() {
   const admin = YO.rol === "ADMIN";
   $("#lblJefeAdmin").hidden = !admin;
-  if (admin) { const v = F.Usuario.value; const js = USERS.filter(u => u.rol === "JEFE" && u.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  if (admin) { const v = F.Usuario.value; const js = USERS.filter(u => u.rol !== "ADMIN" && u.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
     F.Usuario.innerHTML = `<option value="">\u2014 Elige un jefe de brigada \u2014</option>` + js.map(u => `<option value="${esc(u.usuario)}">${esc(u.nombre)}</option>`).join(""); if (js.some(u => u.usuario === v)) F.Usuario.value = v; }
   const jefe = jefeActual();
   const mios = REC.filter(r => admin ? (jefe && r.jefe === jefe) : true);
@@ -580,9 +584,14 @@ async function borrarRegistro(id) {
 function pintarUsuarios() {
   const q = sinTilde($("#uBuscar").value);
   const us = USERS.filter(u => !q || sinTilde(u.nombre + " " + u.usuario + " " + u.dni).includes(q)).sort((a, b) => (a.rol === b.rol ? 0 : a.rol === "ADMIN" ? -1 : 1) || a.nombre.localeCompare(b.nombre, "es"));
-  $("#tUsuarios").innerHTML = us.length ? `<table><thead><tr><th class="izq">Usuario</th><th class="izq">Nombres y apellidos</th><th>DNI</th><th>Rol</th><th>Estado</th><th>Creado</th><th></th></tr></thead><tbody>${us.map(u => `<tr><td class="izq"><b>${esc(u.usuario)}</b></td><td class="nom">${esc(u.nombre)}</td><td>${esc(u.dni)}</td><td>${u.rol === "ADMIN" ? "Administrador" : "Jefe de brigada"}</td><td><span class="tag ${u.activo ? "t-ok" : "t-ro"}">${u.activo ? "Activo" : "Desactivado"}</span></td><td>${esc(u.creado)}</td><td><button class="btn-mini" type="button" data-clave="${esc(u.usuario)}">Nueva contrase\u00f1a</button>${u.usuario !== YO.usuario ? `<button class="btn-mini ${u.activo ? "rojo" : ""}" type="button" data-act="${esc(u.usuario)}">${u.activo ? "Desactivar" : "Activar"}</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<div class="vacio">Sin resultados de b\u00fasqueda.</div>`;
+  $("#tUsuarios").innerHTML = us.length ? `<table><thead><tr><th class="izq">Usuario</th><th class="izq">Nombres y apellidos</th><th>DNI</th><th>Rol</th><th>Estado</th><th>Creado</th><th></th></tr></thead><tbody>${us.map(u => `<tr><td class="izq"><b>${esc(u.usuario)}</b></td><td class="nom">${esc(u.nombre)}</td><td>${esc(u.dni)}</td><td>${u.usuario === YO.usuario ? rolUsrTxt(u.rol) : `<select data-urol="${esc(u.usuario)}" style="font:inherit;font-size:.8rem;padding:4px 6px;border:1px solid #cbd5e1;border-radius:7px">${Object.keys(ROLES_USR).map(r => `<option value="${r}"${rolUsrOk(u.rol) === r ? " selected" : ""}>${ROLES_USR[r]}</option>`).join("")}</select>`}</td><td><span class="tag ${u.activo ? "t-ok" : "t-ro"}">${u.activo ? "Activo" : "Desactivado"}</span></td><td>${esc(u.creado)}</td><td><button class="btn-mini" type="button" data-clave="${esc(u.usuario)}">Nueva contrase\u00f1a</button>${u.usuario !== YO.usuario ? `<button class="btn-mini ${u.activo ? "rojo" : ""}" type="button" data-act="${esc(u.usuario)}">${u.activo ? "Desactivar" : "Activar"}</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<div class="vacio">Sin resultados de b\u00fasqueda.</div>`;
   $$("#tUsuarios [data-clave]").forEach(b => b.onclick = async () => { const c = prompt(`Nueva contrase\u00f1a para ${b.dataset.clave} (m\u00ednimo 6 caracteres):`); if (!c) return;
     try { const r = await api("updateUser", { usuario: b.dataset.clave, clave: c }); toast(r.ok ? "Contrase\u00f1a cambiada" : r.error); } catch (e) { toast("No hay conexi\u00f3n con el servidor"); } });
+  $$("#tUsuarios [data-urol]").forEach(s => s.onchange = async () => { const u = USERS.find(x => x.usuario === s.dataset.urol); if (!u) return;
+    const r = s.value, aviso = r === "ADMIN" ? "\n\nComo Administrador podr\u00e1 ver y cambiar todo el sistema." : r === "MONITOR" ? "\n\nPodr\u00e1 registrar e informar igual que un jefe de brigada, pero ya no figurar\u00e1 como jefe de brigada." : "\n\nFigurar\u00e1 como jefe de brigada (con su brigada).";
+    if (!confirm(`\u00bfCambiar el rol de ${u.nombre} a \u00ab${rolUsrTxt(r)}\u00bb?${aviso}\n\nEl cambio se aplica cuando vuelva a ingresar.`)) { s.value = rolUsrOk(u.rol); return; }
+    try { const x = await api("updateUser", { usuario: u.usuario, rol: r }); if (!x.ok) { s.value = rolUsrOk(u.rol); return toast(x.error); } await cargarTodo(); pintarUsuarios(); toast(`${u.nombre}: ${rolUsrTxt(r)}`); }
+    catch (e) { s.value = rolUsrOk(u.rol); toast("No hay conexi\u00f3n con el servidor"); } });
   $$("#tUsuarios [data-act]").forEach(b => b.onclick = async () => { const u = USERS.find(x => x.usuario === b.dataset.act); if (u.activo && !confirm(`\u00bfDesactivar a ${u.nombre}? Ya no podr\u00e1 ingresar al sistema.`)) return;
     try { const r = await api("updateUser", { usuario: u.usuario, activo: !u.activo }); if (!r.ok) return toast(r.error); await cargarTodo(); pintarUsuarios(); toast(u.activo ? "Usuario desactivado" : "Usuario activado"); } catch (e) { toast("No hay conexi\u00f3n con el servidor"); } });
 }
@@ -671,6 +680,8 @@ async function importar() {
    \u00abReporte de informes\u00bb y puede imprimir cada informe con el formato f\u00edsico.
    ===================================================================== */
 let INF = [];
+// Cargo que va debajo de la firma del informe (Jefe de brigada o Monitor)
+function cargoInf(i) { const u = (USERS || []).find(x => x.usuario === i.usuario) || (YO && YO.usuario === i.usuario ? YO : null); return u && u.rol === "MONITOR" ? "Monitor" : "Jefe de brigada"; }
 const SI = { editId: null, nuevo: false, error: "", lista: [] };
 const FI = {};
 const CAMPOS_INF = [["A", "a"], ["De", "de"], ["Asunto", "asunto"], ["Fecha", "fecha"], ["FechaInsp", "fechaInsp"], ["Hora", "hora"], ["Direccion", "direccion"], ["Sector", "sector"], ["Mza", "mza"], ["Ov", "ov"], ["Eess", "establecimiento"], ["Distrito", "distrito"], ["Prop", "propietario"], ["Insp", "inspector"]];
@@ -976,7 +987,7 @@ function pintarInformes() {
   $("#infAdminBar").hidden = !admin; $("#infResumen").hidden = !admin; $("#iFilJefe").style.display = admin ? "none" : "";
   $("#infFormCard").hidden = admin && !SI.nuevo && !SI.editId;
   $("#iLblJefe").hidden = !admin;
-  if (admin) { const v = FI.Usuario.value; const js = USERS.filter(u => u.rol === "JEFE" && u.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+  if (admin) { const v = FI.Usuario.value; const js = USERS.filter(u => u.rol !== "ADMIN" && u.activo).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
     FI.Usuario.innerHTML = `<option value="">\u2014 Elige un jefe de brigada \u2014</option>` + js.map(u => `<option value="${esc(u.usuario)}">${esc(u.nombre)}</option>`).join(""); if (js.some(u => u.usuario === v)) FI.Usuario.value = v; }
   const uniq = k => [...new Set(INF.map(i => i[k]).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
   [["dlInfA", "a"], ["dlInfInsp", "inspector"], ["dlInfEess", "establecimiento"], ["dlInfDist", "distrito"]].forEach(([id, k]) => $("#" + id).innerHTML = uniq(k).map(x => `<option value="${esc(x)}">`).join(""));
@@ -1049,7 +1060,7 @@ function hojaInforme(i) {
     <p class="ih-p"><span class="nw">Siendo el d\u00eda ${v(dm, "c")},</span> <span class="nw">a horas ${v(i.hora, "c")}</span> en la vivienda o lote, ubicado en el Jr./Av./Psje. ${v(i.direccion)}, <span class="nw">Sector ${v(i.sector, "c")},</span> <span class="nw">Mza ${v(i.mza, "c")},</span> <span class="nw">Ov ${v(i.ov, "c")}</span> jurisdicci\u00f3n del establecimiento de Salud ${v(i.establecimiento)}, del distrito de ${v(i.distrito)}, <span class="nw">de propiedad del Sr(a) ${v(i.propietario)},</span> inspeccionada por el Inspector Sr(a) ${v(i.inspector)},</p>
     <p class="ih-so">Se observa:</p>
     <ol class="ih-obs">${obs.join("")}</ol>
-    <div class="ih-firma"><div><span>FIRMA:</span><i></i></div><b>${esc(i.de || "")}</b><small>Jefe de brigada</small></div>
+    <div class="ih-firma"><div><span>FIRMA:</span><i></i></div><b>${esc(i.de || "")}</b><small>${esc(cargoInf(i))}</small></div>
   </div>`;
 }
 function verInforme(i, previa) {
@@ -1150,7 +1161,7 @@ function validarListaInsp(l) {
     const k = claveInsp(nombre);
     if (dueno[k]) return { error: `\u00ab${nombre}\u00bb ya est\u00e1 en la lista como \u00ab${dueno[k]}\u00bb.` };
     dueno[k] = nombre;
-    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [], agregadoPor: normName(x.agregadoPor), rol: normName(x.rol) || "INSPECTOR", brigada: normName(x.brigada) });
+    lista.push({ nombre, activo: x.activo !== false && x.activo !== "NO", alias: [], agregadoPor: normName(x.agregadoPor), rol: normName(x.rol) || "INSPECTOR", brigada: normName(x.brigada), fechaRetiro: /^\d{4}-\d{2}-\d{2}$/.test(String(x.fechaRetiro || "")) ? x.fechaRetiro : "", motivoRetiro: String(x.motivoRetiro || "").trim() });
   }
   for (let n = 0; n < lista.length; n++) {
     const al = (l.find(x => normName(x.nombre) === lista[n].nombre) || {}).alias || [];
@@ -1295,7 +1306,7 @@ function pintarInspectores() {
     return `<tr${i.activo ? "" : ' style="opacity:.6"'}><td class="nom">${esc(i.nombre)}<br><small class="plazo">${rolTxt(i.rol)}${i.brigada ? " \u00b7 Brigada de " + esc(i.brigada) : " \u00b7 Sin brigada"}</small>${i.agregadoPor ? `<br><small class="plazo" title="Lo escribi\u00f3 un jefe de brigada al registrar un informe">\u270d\ufe0f Agregado por ${esc(i.agregadoPor)}</small>` : ""}</td><td><b>${u.n}</b></td><td>${fechaPe(u.ult) || "\u2014"}</td>
       <td class="izq">${formas.length ? formas.map(a => `<span class="tag t-gr" style="margin:2px;display:inline-block">${esc(a)}${i.alias.includes(a) ? ` <a href="#" data-nqa="${esc(i.nombre)}" data-a="${esc(a)}" title="Quitar" style="color:#b91c1c;text-decoration:none">\u2715</a>` : ""}</span>`).join(" ") : "\u2014"}</td>
       <td>${i.activo ? '<span class="tag" style="background:#dcfce7;color:#166534">Activo</span>' : '<span class="tag t-gr">Inactivo</span>'}</td>
-      <td class="inf-acc"><button class="btn-mini" type="button" data-nren="${esc(i.nombre)}">\u270f\ufe0f Corregir nombre</button><button class="btn-mini" type="button" data-nact="${esc(i.nombre)}">${i.activo ? "Desactivar" : "Activar"}</button>${u.n ? "" : `<button class="btn-mini rojo" type="button" data-ndel="${esc(i.nombre)}">Eliminar</button>`}<br><select data-nuc="${esc(i.nombre)}" title="Si es el mismo inspector escrito de otra forma" style="font:inherit;font-size:.78rem;padding:4px 6px;border:1px solid #cbd5e1;border-radius:7px;margin-top:3px;max-width:220px"><option value="">\ud83d\udd17 Es el mismo que\u2026</option>${INSP.filter(o => o.nombre !== i.nombre).map(o => `<option value="${esc(o.nombre)}">${esc(o.nombre)}</option>`).join("")}</select></td></tr>`; }).join("")}</tbody></table>`
+      <td class="inf-acc"><button class="btn-mini" type="button" data-nren="${esc(i.nombre)}">\u270f\ufe0f Corregir nombre</button><button class="btn-mini" type="button" data-nact="${esc(i.nombre)}">${i.activo ? "\ud83d\udeab Cortar contrato" : "\u21a9\ufe0f Reincorporar"}</button>${u.n ? "" : `<button class="btn-mini rojo" type="button" data-ndel="${esc(i.nombre)}">Eliminar</button>`}<br><select data-nuc="${esc(i.nombre)}" title="Si es el mismo inspector escrito de otra forma" style="font:inherit;font-size:.78rem;padding:4px 6px;border:1px solid #cbd5e1;border-radius:7px;margin-top:3px;max-width:220px"><option value="">\ud83d\udd17 Es el mismo que\u2026</option>${INSP.filter(o => o.nombre !== i.nombre).map(o => `<option value="${esc(o.nombre)}">${esc(o.nombre)}</option>`).join("")}</select></td></tr>`; }).join("")}</tbody></table>`
     : `<div class="vacio">${INSP.length ? "Ning\u00fan inspector coincide con la b\u00fasqueda." : "La lista est\u00e1 vac\u00eda. Agrega a los inspectores arriba o usa \u00abAgregar todos\u00bb con los nombres que ya est\u00e1n en los informes."}</div>`;
   const busca = n => INSP.map(i => Object.assign({}, i, { alias: [...i.alias] })).map(i => (i._ = i.nombre === n, i));
   const sinMarca = l => l.map(({ _, ...i }) => i);
@@ -1304,8 +1315,7 @@ function pintarInspectores() {
     const otro = oficialInsp(n); if (otro && otro !== viejo) return toast(`Ese nombre ya es del inspector ${otro}`);
     const l2 = busca(viejo); const x = l2.find(i => i._); x.nombre = n; if (claveInsp(n) !== claveInsp(viejo)) x.alias.push(viejo);
     guardarListaInsp(sinMarca(l2), "Nombre corregido"); });
-  $$("#tInsp [data-nact]").forEach(b => b.onclick = () => { const l2 = busca(b.dataset.nact); const x = l2.find(i => i._); x.activo = !x.activo;
-    guardarListaInsp(sinMarca(l2), x.activo ? "Inspector activado" : "Inspector desactivado (ya no aparece al registrar informes)"); });
+  $$("#tInsp [data-nact]").forEach(b => b.onclick = () => { const x = INSP.find(i => i.nombre === b.dataset.nact); if (!x) return; if (x.activo) darDeBaja(x.nombre); else reincorporar(x.nombre); });
   $$("#tInsp [data-ndel]").forEach(b => b.onclick = () => { if (!confirm(`\u00bfEliminar a ${b.dataset.ndel} de la lista?`)) return;
     guardarListaInsp(INSP.filter(i => i.nombre !== b.dataset.ndel), "Inspector eliminado de la lista"); });
   $$("#tInsp [data-nuc]").forEach(sel => sel.onchange = () => { const src = sel.dataset.nuc, dest = sel.value; if (!dest) return;
@@ -1341,7 +1351,7 @@ const ROL_JEFE = "JEFE DE BRIGADA";
 const esJefeRol = r => /^JEFE/.test(sinTilde(r || ""));
 // listas de personal (los jefes de brigada van en su propia lista, no como un rol m\u00e1s)
 function rolesTodos() { const u = [...new Set(INSP.map(i => i.rol || "INSPECTOR"))].filter(r => !esJefeRol(r)); return [...ROLES_BASE, ...u.filter(r => !ROLES_BASE.includes(r)).sort()]; }
-const optsRol = actual => [...rolesTodos(), ROL_JEFE].map(r => `<option value="${esc(r)}"${(esJefeRol(actual) ? ROL_JEFE : (actual || "INSPECTOR")) === r ? " selected" : ""}>${esc(esJefeRol(r) ? "Jefe de brigada" : rolTxt(r))}</option>`).join("") + `<option value="__nuevo__">\u2795 Nuevo rol\u2026</option>`;
+const optsRol = actual => [...rolesTodos(), ROL_JEFE].map(r => `<option value="${esc(r)}"${(esJefeRol(actual) ? ROL_JEFE : (actual || "INSPECTOR")) === r ? " selected" : ""}>${esc(esJefeRol(r) ? "Jefe de brigada" : rolTxt(r))}</option>`).join("") + `<option value="__nuevo__">\u2795 Nuevo rol\u2026</option><option value="__baja__">\ud83d\udeab Cortar contrato\u2026</option>`;
 const BRIG_CSS = `
 .brig-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:16px;margin-top:12px}
 @media(max-width:520px){.brig-grid{grid-template-columns:1fr}}
@@ -1396,6 +1406,7 @@ const copiaInsp = () => INSP.map(i => Object.assign({}, i, { alias: [...(i.alias
 function cambiarInsp(nombre, fn, ok) { const l2 = copiaInsp(); const x = l2.find(i => i.nombre === nombre); if (!x) return; fn(x); guardarListaInsp(l2, ok); }
 // Cambia el rol (o crea uno nuevo). Si deja de ser de brigada, sale de su brigada.
 function ponerRol(nombre, r, sel) {
+  if (r === "__baja__") return darDeBaja(nombre, sel);
   if (r === "__nuevo__") { r = normName(prompt("Nombre del nuevo rol o lista (ej.: LARVICIDA, DIGITADOR\u2026):") || ""); if (!r) { if (sel) sel.value = (INSP.find(i => i.nombre === nombre) || {}).rol || "INSPECTOR"; return; } }
   if (esJefeRol(r)) r = ROL_JEFE;
   cambiarInsp(nombre, x => { x.rol = r; if (!esBrig(r)) x.brigada = ""; }, `${nombre}: ${rolTxt(r)}`);
@@ -1438,7 +1449,8 @@ function montarBrigadas() {
     </div>
     <div id="brigPrev"></div>
     <div id="lstRes"></div>
-    <div class="brig-grid" id="tListas"></div>`;
+    <div class="brig-grid" id="tListas"></div>
+    <div id="lstRet"></div>`;
   const c = document.createElement("div"); c.className = "inf-card"; c.id = "brigCard";
   c.innerHTML = `
     <h2>\ud83d\udc65 Distribuci\u00f3n por brigada (control)</h2>
@@ -1476,6 +1488,7 @@ function pintarListas() {
       return `<tr><td class="n">${n + 1}</td><td>${esc(j)}<small>${u ? "Tiene usuario" : "\u26a0\ufe0f Sin usuario"} \u00b7 ${nMiem(j)} integrante(s)</small></td><td>${x ? `<select data-lrol="${esc(x.nombre)}" title="Cambiar a otra lista">${optsRol(x.rol)}</select>` : `<button type="button" class="btn-mini" data-jquitar="${esc(j)}" title="Quitar de la lista de jefes">Quitar</button>`}</td></tr>`; }).join("") || '<tr><td colspan="3" style="text-align:center;color:#64748b">Sin jefes de brigada</td></tr>'}</tbody></table>
     <button type="button" class="brig-add" data-jopen>\u2795 Agregar jefe de brigada</button><div class="brig-pick" hidden></div></div>`;
   $("#tListas").innerHTML = cj + roles.map(card).join("");
+  pintarRetirados();
   $$("#tListas [data-lrol]").forEach(s => s.onchange = () => ponerRol(s.dataset.lrol, s.value, s));
   // jefes: agregar desde el personal (se marca su rol como Jefe de brigada)
   const bj = $("#tListas [data-jopen]"); if (bj) bj.onclick = () => abrirPicker(bj, act.slice().sort((a, b) => a.nombre.localeCompare(b.nombre, "es")), dondeEsta, sel => {
@@ -1583,7 +1596,7 @@ function revisarPegado(lista) {
   const jefes = [...new Set(BRIG_PREV.map(p => p.jefe).filter(Boolean))];
   $("#brigPrev").innerHTML = `<p class="sub" style="margin-top:12px"><b>${BRIG_PREV.length}</b> persona(s): ${Object.keys(cnt).map(r => `${esc(listaTxt(r).toLowerCase())} <b>${cnt[r]}</b>`).join(" \u00b7 ")}${jefes.length ? ` \u00b7 en <b>${jefes.length}</b> brigada(s)` : ""}. Revisa y pulsa \u00abAplicar\u00bb. Donde dice \u00abParecido\u00bb, deja el check si es la misma persona.</p>
     <div class="tabla brig-prev"><table><thead><tr><th>Lista</th><th class="izq">Brigada (jefe)</th><th class="izq">Nombre</th><th class="izq">En el sistema</th></tr></thead><tbody>${BRIG_PREV.map((p, n) => `<tr><td>${esc(rolTxt(p.rol))}</td><td class="izq">${esc(p.jefe || "\u2014")}${p.sinUser ? ' <small class="plazo">\u26a0\ufe0f sin usuario</small>' : ""}</td><td class="nom">${esc(p.nombre)}${p.otras.length ? `<br><small class="plazo">Tambi\u00e9n escrito: ${p.otras.map(esc).join(" \u00b7 ")}</small>` : ""}${p.nota ? `<br><small class="plazo">\u2139\ufe0f ${esc(p.nota)}</small>` : ""}</td><td class="izq">${
-      p.ofi ? `<span class="tag" style="background:#dcfce7;color:#166534">Ya est\u00e1${p.ofi !== p.nombre ? ": " + esc(p.ofi) : ""}</span>` : p.par ? `<label style="font-weight:400"><input type="checkbox" data-bpar="${n}" checked> Parecido: es <b>${esc(p.par)}</b></label>` : '<span class="tag t-am">Nuevo</span>'}</td></tr>`).join("")}</tbody></table></div>
+      p.ofi ? ((INSP.find(i => i.nombre === p.ofi) || {}).fechaRetiro ? `<span class="tag t-ro" title="No se reincorpora; si debe volver, usa \u00abReincorporar\u00bb">\ud83d\udeab Retirado el ${fechaPe(INSP.find(i => i.nombre === p.ofi).fechaRetiro)}</span>` : `<span class="tag" style="background:#dcfce7;color:#166534">Ya est\u00e1${p.ofi !== p.nombre ? ": " + esc(p.ofi) : ""}</span>`) : p.par ? `<label style="font-weight:400"><input type="checkbox" data-bpar="${n}" checked> Parecido: es <b>${esc(p.par)}</b></label>` : '<span class="tag t-am">Nuevo</span>'}</td></tr>`).join("")}</tbody></table></div>
     <div class="inf-bar"><button class="btn-teal" type="button" id="brigAplicar">\u2705 Aplicar</button><button class="btn-mini" type="button" id="brigPrevX">Cancelar</button></div>`;
   $("#brigAplicar").onclick = aplicarPegado;
   $("#brigPrevX").onclick = () => { $("#brigPrev").innerHTML = ""; $("#brigHojaBox").hidden = true; $("#brigFile").value = ""; };
@@ -1596,7 +1609,7 @@ function aplicarPegado() {
     let x = p.ofi ? l2.find(i => i.nombre === p.ofi) : (p.par && chk && chk.checked ? l2.find(i => i.nombre === p.par) : por(claveInsp(p.nombre)));
     const otras = [p.nombre, ...p.otras];
     if (x) { otras.forEach(o => { if (claveInsp(o) !== claveInsp(x.nombre) && !x.alias.some(a => claveInsp(a) === claveInsp(o))) x.alias.push(o); });
-      x.rol = p.rol; if (p.jefe) x.brigada = p.jefe; else if (!esBrig(p.rol)) x.brigada = ""; x.activo = true; act++; }
+      x.rol = p.rol; if (p.jefe) x.brigada = p.jefe; else if (!esBrig(p.rol)) x.brigada = ""; if (!x.fechaRetiro) x.activo = true; act++; }
     else { l2.push({ nombre: p.nombre, activo: true, alias: p.otras.filter(o => claveInsp(o) !== claveInsp(p.nombre)), rol: p.rol, brigada: esBrig(p.rol) ? p.jefe : "", agregadoPor: "" }); nuevos++; } });
   guardarListaInsp(l2, `Listo: ${nuevos} nuevo(s), ${act} actualizado(s)`, () => { $("#brigPegar").hidden = true; $("#brigHojaBox").hidden = true; $("#brigTxt").value = ""; $("#brigPrev").innerHTML = ""; $("#brigFile").value = ""; });
 }
@@ -1638,6 +1651,90 @@ function imprimirListas() {
   const tb = (tit, l) => `<table><tr><th>N\u00ba</th><th>LISTA DE ${esc(tit.toUpperCase())}</th><th>CANT.</th></tr>${l.map((x, n) => `<tr><td class="n">${n + 1}</td><td>${esc(x)}</td><td class="c">1</td></tr>`).join("")}<tr><th colspan="2">TOTAL</th><th>${l.length}</th></tr></table>`;
   const res = `<table style="max-width:360px;margin:0 0 16px"><tr><th colspan="2">DISTRIBUCI\u00d3N DEL PERSONAL</th></tr><tr><td>JEFE DE BRIGADA</td><td class="c">${jefes.length}</td></tr>${roles.map(r => `<tr><td>${esc(listaTxt(r).toUpperCase())}</td><td class="c">${act.filter(i => (i.rol || "INSPECTOR") === r).length}</td></tr>`).join("")}<tr><th>TOTAL</th><th>${jefes.length + act.length}</th></tr></table>`;
   ventanaImp("PERSONAL CONTROL VECTORIAL", res + `<div class="g">${tb("Jefes de brigada", jefes)}${roles.map(r => tb(listaTxt(r), act.filter(i => (i.rol || "INSPECTOR") === r).map(i => i.nombre).sort((a, b) => a.localeCompare(b, "es")))).join("")}</div>`);
+}
+
+/* ---------- personal retirado (contrato cortado): fecha y observaci\u00f3n ---------- */
+const MOTIVOS_RET = ["T\u00e9rmino de contrato", "Renuncia voluntaria", "Bajo rendimiento", "Abandono de trabajo", "Falta disciplinaria", "Inasistencias", "Cambio de \u00e1rea / reasignaci\u00f3n"];
+function montarRetiro() {
+  if ($("#dlgRet")) return;
+  const d = document.createElement("dialog"); d.id = "dlgRet";
+  d.style.cssText = "border:0;border-radius:14px;padding:0;max-width:460px;width:calc(100% - 24px);box-shadow:0 20px 50px rgba(0,0,0,.3)";
+  d.innerHTML = `<form method="dialog" class="inf-form" style="padding:18px 20px">
+    <h3 id="dRetTit" style="margin:0 0 4px;color:#b91c1c;font-size:1.05rem">\ud83d\udeab Cortar contrato</h3>
+    <p class="sub" id="dRetSub" style="margin:0 0 12px"></p>
+    <div style="display:grid;gap:10px">
+      <label>Fecha en que se cort\u00f3 el contrato<input type="date" id="dRetFecha" required></label>
+      <label>Motivo<select id="dRetMot"><option value="">\u2014 Elige o escribe abajo \u2014</option>${MOTIVOS_RET.map(m => `<option>${esc(m)}</option>`).join("")}<option value="__otro">Otro</option></select></label>
+      <label>Observaci\u00f3n (por qu\u00e9)<textarea id="dRetObs" rows="3" maxlength="500" required placeholder="Ej.: Renunci\u00f3 por motivos personales; no se present\u00f3 desde el 18/11\u2026"></textarea></label>
+    </div>
+    <p class="msg" id="dRetMsg" style="margin:8px 0 0"></p>
+    <div class="inf-bar" style="justify-content:flex-end"><button class="btn-mini" value="x" type="button" id="dRetNo">Cancelar</button><button class="btn-teal" type="submit" id="dRetOk" style="background:#b91c1c">Guardar</button></div>
+  </form>`;
+  document.body.append(d);
+  $("#dRetMot").onchange = () => { const m = $("#dRetMot").value; const o = $("#dRetObs");
+    if (m && m !== "__otro" && !o.value.trim()) o.value = m + ". "; else if (m && m !== "__otro" && !o.value.startsWith(m)) o.value = m + ". " + o.value; o.focus(); };
+}
+// Pide la fecha y la observaci\u00f3n. Devuelve { fecha, obs } o null si cancela.
+function pedirRetiro(nombre, previo) {
+  montarRetiro();
+  return new Promise(res => {
+    const d = $("#dlgRet"), ed = !!(previo && previo.fechaRetiro);
+    $("#dRetTit").textContent = ed ? "\u270f\ufe0f Editar retiro" : "\ud83d\udeab Cortar contrato";
+    $("#dRetSub").textContent = nombre + " \u2014 dejar\u00e1 de aparecer en las listas, brigadas e informes. Su historial se conserva.";
+    $("#dRetFecha").value = (previo && previo.fechaRetiro) || hoyTxt; $("#dRetFecha").max = hoyTxt;
+    $("#dRetObs").value = (previo && previo.motivoRetiro) || ""; $("#dRetMot").value = ""; $("#dRetMsg").textContent = "";
+    $("#dRetOk").textContent = ed ? "Guardar cambios" : "\ud83d\udeab Cortar contrato";
+    let hecho = false; const fin = v => { if (hecho) return; hecho = true; d.close(); res(v); };
+    $("#dRetNo").onclick = () => fin(null);
+    d.onclose = () => fin(null);
+    d.querySelector("form").onsubmit = e => { e.preventDefault();
+      const f = $("#dRetFecha").value, o = $("#dRetObs").value.replace(/\s+/g, " ").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(f)) { $("#dRetMsg").textContent = "Elige la fecha."; return; }
+      if (o.length < 3) { $("#dRetMsg").textContent = "Escribe la observaci\u00f3n (por qu\u00e9 se cort\u00f3 el contrato)."; return; }
+      fin({ fecha: f, obs: o }); };
+    d.showModal(); setTimeout(() => $("#dRetObs").focus(), 50);
+  });
+}
+async function darDeBaja(nombre, sel) {
+  const x0 = INSP.find(i => i.nombre === nombre); if (!x0) return;
+  const r = await pedirRetiro(nombre, x0.activo ? null : x0);
+  if (!r) { if (sel) sel.value = x0.rol || "INSPECTOR"; return; }
+  cambiarInsp(nombre, x => { x.activo = false; x.fechaRetiro = r.fecha; x.motivoRetiro = r.obs; }, x0.activo ? `Contrato cortado: ${nombre} (${fechaPe(r.fecha)})` : "Retiro actualizado");
+}
+function reincorporar(nombre) {
+  const x0 = INSP.find(i => i.nombre === nombre); if (!x0) return;
+  if (!confirm(`\u00bfReincorporar a ${nombre}?\n\nVolver\u00e1 a aparecer en su lista${x0.brigada ? " y en la brigada de " + x0.brigada : ""}. Se borra la fecha y observaci\u00f3n del retiro.`)) return;
+  cambiarInsp(nombre, x => { x.activo = true; x.fechaRetiro = ""; x.motivoRetiro = ""; }, `${nombre} reincorporado`);
+}
+function pintarRetirados() {
+  const box = $("#lstRet"); if (!box) return;
+  const ret = INSP.filter(i => !i.activo).sort((a, b) => String(b.fechaRetiro || "").localeCompare(String(a.fechaRetiro || "")) || a.nombre.localeCompare(b.nombre, "es"));
+  const fm = ($("#retMes") || {}).value || "", fq = sinTilde(($("#retBuscar") || {}).value || "");
+  const meses = [...new Set(ret.map(i => String(i.fechaRetiro || "").slice(0, 7)).filter(Boolean))].sort().reverse();
+  const l = ret.filter(i => (!fm || String(i.fechaRetiro || "").startsWith(fm)) && (!fq || sinTilde([i.nombre, i.rol, i.brigada, i.motivoRetiro].join(" ")).includes(fq)));
+  const foco = document.activeElement && document.activeElement.id === "retBuscar";
+  box.innerHTML = `<h2 style="margin:22px 0 4px;color:#b91c1c">\ud83d\udeab Personal retirado (contrato cortado)</h2>
+    <p class="sub">Para cortar un contrato, en el selector de rol de la persona elige \u00ab\ud83d\udeab Cortar contrato\u2026\u00bb y escribe la fecha y el motivo.</p>
+    <div class="inf-bar" style="align-items:flex-end;margin-top:6px">
+      <div class="inf-fil" style="margin:0;grid-template-columns:180px 240px"><label>Mes del retiro<select id="retMes"><option value="">Todos</option>${meses.map(m => `<option value="${m}"${m === fm ? " selected" : ""}>${esc(mesTxt(m))}</option>`).join("")}</select></label>
+      <label>Buscar<input id="retBuscar" placeholder="Nombre, motivo\u2026" value="${esc(($("#retBuscar") || {}).value || "")}" autocomplete="off"></label></div>
+      <button class="btn-mini" type="button" id="retPrint">\ud83d\udda8\ufe0f Imprimir</button><button class="btn-mini" type="button" id="retXls">\ud83d\udce5 Excel</button>
+      <span class="sub" style="margin:0">${l.length} de ${ret.length} retirado(s)</span>
+    </div>
+    <div class="tabla" style="margin-top:8px">${l.length ? `<table><thead><tr><th>N\u00b0</th><th class="izq">Nombres y apellidos</th><th>Rol</th><th class="izq">Brigada</th><th>Fecha de retiro</th><th class="izq">Observaci\u00f3n (por qu\u00e9)</th><th></th></tr></thead><tbody>${l.map((i, n) => `<tr>
+      <td>${n + 1}</td><td class="nom">${esc(i.nombre)}</td><td>${esc(esJefeRol(i.rol) ? "Jefe de brigada" : rolTxt(i.rol))}</td><td class="izq">${esc(i.brigada || "\u2014")}</td>
+      <td>${i.fechaRetiro ? fechaPe(i.fechaRetiro) : '<span class="tag t-am">Sin fecha</span>'}</td><td class="izq" style="max-width:340px;white-space:normal">${i.motivoRetiro ? esc(i.motivoRetiro) : '<span class="tag t-am">Sin observaci\u00f3n</span>'}</td>
+      <td class="inf-acc"><button class="btn-mini" type="button" data-reted="${esc(i.nombre)}">\u270f\ufe0f ${i.fechaRetiro ? "Editar" : "Registrar motivo"}</button><button class="btn-mini" type="button" data-retin="${esc(i.nombre)}">\u21a9\ufe0f Reincorporar</button></td></tr>`).join("")}</tbody></table>`
+      : `<div class="vacio">${ret.length ? "Nadie coincide con el filtro." : "No hay personal retirado."}</div>`}</div>`;
+  $("#retMes").onchange = pintarRetirados;
+  $("#retBuscar").oninput = pintarRetirados; if (foco) { const b = $("#retBuscar"); b.focus(); b.setSelectionRange(b.value.length, b.value.length); }
+  $$("#lstRet [data-reted]").forEach(b => b.onclick = () => darDeBaja(b.dataset.reted));
+  $$("#lstRet [data-retin]").forEach(b => b.onclick = () => reincorporar(b.dataset.retin));
+  $("#retPrint").onclick = () => { if (!l.length) return toast("No hay retirados para imprimir");
+    ventanaImp("LISTA DE PERSONAL RETIRADO", `<table><tr><th>N\u00b0</th><th>NOMBRES Y APELLIDOS</th><th>PERSONAL</th><th>BRIGADA</th><th>FECHA RETIRO</th><th>OBSERVACI\u00d3N</th></tr>${l.map((i, n) => `<tr><td class="n">${n + 1}</td><td>${esc(i.nombre)}</td><td>${esc(esJefeRol(i.rol) ? "Jefe de brigada" : rolTxt(i.rol))}</td><td>${esc(i.brigada || "")}</td><td class="c">${fechaPe(i.fechaRetiro || "")}</td><td>${esc(i.motivoRetiro || "")}</td></tr>`).join("")}</table>`); };
+  $("#retXls").onclick = async () => { if (!l.length) return toast("No hay retirados");
+    if (!window.XLSX) await cargarLib("xlsx"); if (!window.XLSX) return toast("No carg\u00f3 el lector de Excel; revisa tu internet");
+    libro([["Retirados", [["N\u00b0", "NOMBRES Y APELLIDOS", "PERSONAL", "BRIGADA", "FECHA RETIRO", "OBSERVACI\u00d3N"], ...l.map((i, n) => [n + 1, i.nombre, esJefeRol(i.rol) ? "Jefe de brigada" : rolTxt(i.rol), i.brigada || "", fechaPe(i.fechaRetiro || ""), i.motivoRetiro || ""])]]], `Personal_retirado_${hoyTxt.replace(/-/g, "")}.xlsx`); };
 }
 
 /* =====================================================================

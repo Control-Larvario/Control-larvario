@@ -25,7 +25,7 @@ const H = {
   METAS:    ['MES','JEFE DE BRIGADA','META'],
   SESIONES: ['TOKEN','USUARIO','EXPIRA'],
   INFORMES: ['ID','FECHA INFORME','A','DE','ASUNTO (SITUACION ENCONTRADA EN)','FECHA INSPECCION','HORA','JR/AV/PSJE','SECTOR','MZA','OV','ESTABLECIMIENTO DE SALUD','DISTRITO','PROPIETARIO','INSPECTOR','OBSERVACIONES','JEFE DE BRIGADA','USUARIO','REGISTRADO','NUMERO'],
-  INSPECTORES: ['NOMBRE','ACTIVO','ALIAS (otras formas en que lo escribieron)','CREADO','AGREGADO POR']
+  INSPECTORES: ['NOMBRE','ACTIVO','ALIAS (otras formas en que lo escribieron)','CREADO','AGREGADO POR','ROL','JEFE DE BRIGADA','FECHA RETIRO','OBSERVACION RETIRO']
 };
 
 function instalar() {
@@ -41,6 +41,7 @@ function instalar() {
   sh.getRange('O:P').setNumberFormat('@');
   const si = ss.getSheetByName('INFORMES');
   si.getRange('B:B').setNumberFormat('dd/mm/yyyy'); si.getRange('F:F').setNumberFormat('dd/mm/yyyy'); si.getRange('G:G').setNumberFormat('@'); si.getRange('I:K').setNumberFormat('@'); si.getRange('P:P').setWrap(true); si.getRange('T:T').setNumberFormat('@');
+  const sn = ss.getSheetByName('INSPECTORES'); sn.getRange('H:H').setNumberFormat('dd/mm/yyyy'); sn.getRange('I:I').setWrap(true);
   // agrega columnas nuevas si la hoja se cre\u00f3 con una versi\u00f3n anterior
   Object.keys(H).forEach(n => { const h = ss.getSheetByName(n); const ac = h.getRange(1,1,1,H[n].length).getValues()[0];
     H[n].forEach((t, i) => { if (!ac[i]) h.getRange(1, i+1).setValue(t).setFontWeight('bold'); }); });
@@ -96,6 +97,8 @@ function json_(o){ return ContentService.createTextOutput(JSON.stringify(o)).set
 function hoja_(n){ return SpreadsheetApp.getActive().getSheetByName(n); }
 function filas_(n){ const sh = hoja_(n); const lr = sh.getLastRow(); if (lr < 2) return []; return sh.getRange(2,1,lr-1,H[n].length).getValues(); }
 function conLock_(fn){ const l = LockService.getScriptLock(); l.waitLock(20000); try { return fn(); } finally { l.releaseLock(); } }
+// Roles de usuario: ADMIN, JEFE (jefe de brigada) y MONITOR (registra e informa como el jefe, sin brigada)
+function rolUsr_(r){ r = String(r || '').toUpperCase(); return ['ADMIN', 'JEFE', 'MONITOR'].indexOf(r) >= 0 ? r : 'JEFE'; }
 function norm_(s){ return String(s == null ? '' : s).replace(/\s+/g,' ').trim().toUpperCase(); }
 function hash_(sal, clave){ return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, sal + '|' + clave, Utilities.Charset.UTF_8)); }
 function num_(v){ const n = Number(String(v == null ? '' : v).replace(',','.')); return isFinite(n) && n >= 0 ? n : 0; }
@@ -145,7 +148,7 @@ function crearUsuario_(p){
   if (!norm_(p.nombre)) return {ok:false, error:'Escribe los nombres y apellidos.'};
   if (buscarUsuario_(u)) return {ok:false, error:'Ese usuario ya existe.'};
   const sal = Utilities.getUuid();
-  hoja_('USUARIOS').appendRow([u, norm_(p.nombre), String(p.dni||'').trim(), p.rol === 'ADMIN' ? 'ADMIN' : 'JEFE', 'SI', sal, hash_(sal, String(p.clave)), new Date()]);
+  hoja_('USUARIOS').appendRow([u, norm_(p.nombre), String(p.dni||'').trim(), rolUsr_(p.rol), 'SI', sal, hash_(sal, String(p.clave)), new Date()]);
   return {ok:true};
 }
 function actualizarUsuario_(p){
@@ -153,7 +156,7 @@ function actualizarUsuario_(p){
   const sh = hoja_('USUARIOS');
   if (p.nombre != null && norm_(p.nombre)) sh.getRange(r.fila, 2).setValue(norm_(p.nombre));
   if (p.dni != null) sh.getRange(r.fila, 3).setValue(String(p.dni).trim());
-  if (p.rol) sh.getRange(r.fila, 4).setValue(p.rol === 'ADMIN' ? 'ADMIN' : 'JEFE');
+  if (p.rol) sh.getRange(r.fila, 4).setValue(rolUsr_(p.rol));
   if (p.activo != null) sh.getRange(r.fila, 5).setValue(p.activo ? 'SI' : 'NO');
   if (p.clave) { if (String(p.clave).length < 6) return {ok:false, error:'La contrase\u00f1a debe tener al menos 6 caracteres.'};
     const sal = Utilities.getUuid(); sh.getRange(r.fila, 6, 1, 2).setValues([[sal, hash_(sal, String(p.clave))]]); }
@@ -282,7 +285,7 @@ function guardarInforme_(s, x){
   for (let k = 0; k < req.length; k++) if (!txt_(req[k][0])) return {ok:false, error:'Falta completar: ' + req[k][1] + '.'};
   if (!obs.length) return {ok:false, error:'Escribe al menos una observaci\u00f3n.'};
   const vals = [fechaDate_(fecha), norm_(x.a), norm_(x.de), txt_(x.asunto), fechaDate_(fi), hora, txt_(x.direccion), txt_(x.sector, 30), txt_(x.mza, 30), txt_(x.ov, 30),
-    norm_(x.establecimiento), norm_(x.distrito), norm_(x.propietario), registrarInsp_(x.inspector, s.nombre), obs.join('\n')];
+    norm_(x.establecimiento), norm_(x.distrito), norm_(x.propietario), registrarInsp_(x.inspector, s.nombre, esAdmin ? '' : s.nombre), obs.join('\n')];
   const sh = hoja_('INFORMES'); const f = filas_('INFORMES');
   let jefe = s.nombre, usuario = s.usuario;
   if (esAdmin && x.usuario) { const u = buscarUsuario_(x.usuario); if (u) { jefe = u.d[1]; usuario = u.d[0]; } }
@@ -336,23 +339,23 @@ function numerarInformes_(){
 // Clave para comparar nombres: sin tildes, sin signos y sin importar el orden de las palabras
 function claveInsp_(s){ return norm_(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9]+/g, ' ').trim().split(' ').filter(String).sort().join(' '); }
 function listarInspectores_(){
-  return filas_('INSPECTORES').filter(r => norm_(r[0])).map(r => ({nombre: norm_(r[0]), activo: norm_(r[1]) !== 'NO', alias: String(r[2] || '').split('|').map(norm_).filter(String), agregadoPor: norm_(r[4])}));
+  return filas_('INSPECTORES').filter(r => norm_(r[0])).map(r => ({nombre: norm_(r[0]), activo: norm_(r[1]) !== 'NO', alias: String(r[2] || '').split('|').map(norm_).filter(String), agregadoPor: norm_(r[4]), rol: norm_(r[5]) || 'INSPECTOR', brigada: norm_(r[6]), fechaRetiro: fechaTxt_(r[7]), motivoRetiro: String(r[8] || '').trim()}));
 }
 function mapaInsp_(){
   const m = {}; listarInspectores_().forEach(i => [i.nombre].concat(i.alias).forEach(n => { const k = claveInsp_(n); if (k && !m[k]) m[k] = i.nombre; })); return m;
 }
 function inspOficial_(n){ return mapaInsp_()[claveInsp_(n)] || norm_(n); }
 // Si el jefe de brigada escribe un inspector que no est\u00e1 en la lista, se agrega solo a INSPECTORES
-function registrarInsp_(n, quien){
+function registrarInsp_(n, quien, brigada){
   const nom = norm_(n); if (!nom) return nom;
   const o = mapaInsp_()[claveInsp_(nom)]; if (o) return o;
-  hoja_('INSPECTORES').appendRow([nom, 'SI', '', new Date(), norm_(quien)]);
+  hoja_('INSPECTORES').appendRow([nom, 'SI', '', new Date(), norm_(quien), 'INSPECTOR', norm_(brigada), '', '']);
   return nom;
 }
 function guardarInspectores_(lista){
   const dueno = {}, out = [], creado = {}, quien = {};
   filas_('INSPECTORES').forEach(r => { creado[norm_(r[0])] = r[3]; quien[norm_(r[0])] = norm_(r[4]); });
-  (lista || []).forEach(x => { const n = norm_(x.nombre); if (n) out.push({n: n, activo: x.activo !== false, alias: [], por: norm_(x.agregadoPor) || quien[n] || ''}); });
+  (lista || []).forEach(x => { const n = norm_(x.nombre); if (n) out.push({n: n, activo: x.activo !== false, alias: [], por: norm_(x.agregadoPor) || quien[n] || '', rol: norm_(x.rol) || 'INSPECTOR', brig: norm_(x.brigada), fr: fechaTxt_(x.fechaRetiro), mr: String(x.motivoRetiro || '').trim().slice(0, 500)}); });
   for (let i = 0; i < out.length; i++) { const k = claveInsp_(out[i].n);
     if (dueno[k]) return {ok:false, error: '"' + out[i].n + '" ya est\u00e1 en la lista como "' + dueno[k] + '".'}; dueno[k] = out[i].n; }
   for (let i = 0; i < out.length; i++) {
@@ -364,8 +367,8 @@ function guardarInspectores_(lista){
   }
   out.sort((a, b) => a.n.localeCompare(b.n, 'es'));
   const sh = hoja_('INSPECTORES'); const lr = sh.getLastRow();
-  if (lr > 1) sh.getRange(2, 1, lr - 1, 5).clearContent();
-  if (out.length) sh.getRange(2, 1, out.length, 5).setValues(out.map(o => [o.n, o.activo ? 'SI' : 'NO', o.alias.join(' | '), creado[o.n] || new Date(), o.por]));
+  if (lr > 1) sh.getRange(2, 1, lr - 1, 9).clearContent();
+  if (out.length) sh.getRange(2, 1, out.length, 9).setValues(out.map(o => [o.n, o.activo ? 'SI' : 'NO', o.alias.join(' | '), creado[o.n] || new Date(), o.por, o.rol, o.brig, o.fr ? fechaDate_(o.fr) : '', o.mr]));
   return {ok:true, inspectores: listarInspectores_()};
 }
 // Cambia en la hoja INFORMES (columna O, INSPECTOR) los nombres mal escritos por el nombre de la lista
