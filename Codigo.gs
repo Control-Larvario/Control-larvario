@@ -81,6 +81,7 @@ function doPost(e) {
       case 'listUsers':    return json_({ok:true, usuarios: listarUsuarios_()});
       case 'createUser':   return json_(conLock_(() => crearUsuario_(p)));
       case 'updateUser':   return json_(conLock_(() => actualizarUsuario_(p)));
+      case 'deleteUser':   return json_(conLock_(() => eliminarUsuario_(s, p.usuario)));
       case 'setMetas':     return json_(conLock_(() => guardarMetas_(p.mes, p.metas)));
       case 'importRecords':return json_(conLock_(() => importar_(s, p.registros)));
       case 'setInspectores':      return json_(conLock_(() => guardarInspectores_(p.inspectores)));
@@ -160,6 +161,16 @@ function actualizarUsuario_(p){
   if (p.activo != null) sh.getRange(r.fila, 5).setValue(p.activo ? 'SI' : 'NO');
   if (p.clave) { if (String(p.clave).length < 6) return {ok:false, error:'La contrase\u00f1a debe tener al menos 6 caracteres.'};
     const sal = Utilities.getUuid(); sh.getRange(r.fila, 6, 1, 2).setValues([[sal, hash_(sal, String(p.clave))]]); }
+  return {ok:true};
+}
+// Elimina un usuario (sus registros e informes se conservan con su nombre)
+function eliminarUsuario_(s, usuario){
+  const r = buscarUsuario_(usuario); if (!r) return {ok:false, error:'No existe el usuario.'};
+  if (String(r.d[0]).toLowerCase() === String(s.usuario).toLowerCase()) return {ok:false, error:'No puedes eliminar tu propio usuario.'};
+  if (String(r.d[3]) === 'ADMIN' && filas_('USUARIOS').filter(x => String(x[3]) === 'ADMIN' && String(x[4]).toUpperCase() === 'SI').length <= 1) return {ok:false, error:'Debe quedar al menos un administrador.'};
+  hoja_('USUARIOS').deleteRow(r.fila);
+  const f = filas_('SESIONES'), sh = hoja_('SESIONES');
+  for (let i = f.length - 1; i >= 0; i--) if (String(f[i][1]).toLowerCase() === String(r.d[0]).toLowerCase()) sh.deleteRow(i + 2);
   return {ok:true};
 }
 function cambiarClave_(s, p){
