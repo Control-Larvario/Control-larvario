@@ -172,7 +172,9 @@ const Demo = (() => {
         d.usuarios = d.usuarios.filter(x => x !== u); Object.keys(d.sesiones).forEach(t => { if (d.sesiones[t] === u.usuario) delete d.sesiones[t]; }); save(d); return { ok: true }; }
       case "updateUser": { const u = find(p.usuario); if (!u) return { ok: false, error: "No existe el usuario." };
         if (p.activo != null) u.activo = !!p.activo; if (p.clave) { if (String(p.clave).length < 6) return { ok: false, error: "La contrase\u00f1a debe tener al menos 6 caracteres." }; u.clave = p.clave; }
-        if (p.rol) u.rol = rolUsrOk(p.rol); if (p.nombre) u.nombre = normName(p.nombre); if (p.dni != null) u.dni = p.dni; save(d); return { ok: true }; }
+        if (p.rol) u.rol = rolUsrOk(p.rol); if (p.nombre && normName(p.nombre) !== u.nombre) { const vj = u.nombre, nv = normName(p.nombre); if (d.usuarios.some(x => x !== u && x.nombre === nv)) return { ok: false, error: "Ese nombre ya lo tiene otro usuario." }; d.registros.forEach(r => { if (r.usuario === u.usuario || (!r.usuario && r.jefe === vj)) r.jefe = nv; }); (d.informes || []).forEach(r => { if (r.usuario === u.usuario) { r.jefe = nv; if (normName(r.de) === vj) r.de = nv; } }); d.metas.forEach(m => { if (m.jefe === vj) m.jefe = nv; }); (d.inspectores || []).forEach(i => { if (normName(i.brigada) === vj) i.brigada = nv; }); u.nombre = nv; }
+        if (p.nuevoUsuario) { const nu = String(p.nuevoUsuario).trim().toLowerCase(); if (nu !== u.usuario) { if (!/^[a-z0-9._-]{3,40}$/.test(nu)) return { ok: false, error: "Usuario no v\u00e1lido." }; if (find(nu)) return { ok: false, error: "Ese usuario ya existe." };
+          const vu = u.usuario; d.registros.forEach(r => { if (r.usuario === vu) r.usuario = nu; }); (d.informes || []).forEach(r => { if (r.usuario === vu) r.usuario = nu; }); Object.keys(d.sesiones).forEach(t => { if (d.sesiones[t] === vu) d.sesiones[t] = nu; }); u.usuario = nu; } } if (p.dni != null) u.dni = p.dni; save(d); return { ok: true, usuario: u.usuario }; }
       case "setMetas": d.metas = d.metas.filter(m => m.mes !== p.mes).concat((p.metas || []).filter(m => m.meta !== "" && m.meta != null).map(m => ({ mes: p.mes, jefe: normName(m.jefe), meta: num(m.meta) }))); save(d); return { ok: true };
       case "importRecords": { const ids = new Set(d.registros.map(r => r.id)); const byN = {}; d.usuarios.forEach(u => byN[u.nombre] = u.usuario); let n = 0;
         (p.registros || []).forEach(x => { if (!x.id || ids.has(x.id)) return; d.registros.push(Object.assign({ id: x.id }, fix(x), { jefe: normName(x.jefe), usuario: byN[normName(x.jefe)] || "", registrado: new Date().toISOString() })); ids.add(x.id); n++; });
@@ -588,7 +590,9 @@ async function borrarRegistro(id) {
 function pintarUsuarios() {
   const q = sinTilde($("#uBuscar").value);
   const us = USERS.filter(u => !q || sinTilde(u.nombre + " " + u.usuario + " " + u.dni).includes(q)).sort((a, b) => (a.rol === b.rol ? 0 : a.rol === "ADMIN" ? -1 : 1) || a.nombre.localeCompare(b.nombre, "es"));
-  $("#tUsuarios").innerHTML = us.length ? `<table><thead><tr><th class="izq">Usuario</th><th class="izq">Nombres y apellidos</th><th>DNI</th><th>Rol</th><th>Estado</th><th>Creado</th><th></th></tr></thead><tbody>${us.map(u => `<tr><td class="izq"><b>${esc(u.usuario)}</b></td><td class="nom">${esc(u.nombre)}</td><td>${esc(u.dni)}</td><td>${u.usuario === YO.usuario ? rolUsrTxt(u.rol) : `<select data-urol="${esc(u.usuario)}" style="font:inherit;font-size:.8rem;padding:4px 6px;border:1px solid #cbd5e1;border-radius:7px">${Object.keys(ROLES_USR).map(r => `<option value="${r}"${rolUsrOk(u.rol) === r ? " selected" : ""}>${ROLES_USR[r]}</option>`).join("")}</select>`}</td><td><span class="tag ${u.activo ? "t-ok" : "t-ro"}">${u.activo ? "Activo" : "Desactivado"}</span></td><td>${esc(u.creado)}</td><td><button class="btn-mini" type="button" data-clave="${esc(u.usuario)}">Nueva contrase\u00f1a</button>${u.usuario !== YO.usuario ? `<button class="btn-mini ${u.activo ? "rojo" : ""}" type="button" data-act="${esc(u.usuario)}">${u.activo ? "Desactivar" : "Activar"}</button><button class="btn-mini rojo" type="button" data-udel="${esc(u.usuario)}" title="Eliminar el usuario">\ud83d\uddd1\ufe0f Eliminar</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<div class="vacio">Sin resultados de b\u00fasqueda.</div>`;
+  $("#tUsuarios").innerHTML = us.length ? `<table><thead><tr><th class="izq">Usuario</th><th class="izq">Nombres y apellidos</th><th>DNI</th><th>Rol</th><th>Estado</th><th>Creado</th><th></th></tr></thead><tbody>${us.map(u => `<tr><td class="izq"><b>${esc(u.usuario)}</b></td><td class="nom">${esc(u.nombre)}</td><td>${esc(u.dni)}</td><td>${u.usuario === YO.usuario ? rolUsrTxt(u.rol) : `<select data-urol="${esc(u.usuario)}" style="font:inherit;font-size:.8rem;padding:4px 6px;border:1px solid #cbd5e1;border-radius:7px">${Object.keys(ROLES_USR).map(r => `<option value="${r}"${rolUsrOk(u.rol) === r ? " selected" : ""}>${ROLES_USR[r]}</option>`).join("")}</select>`}</td><td><span class="tag ${u.activo ? "t-ok" : "t-ro"}">${u.activo ? "Activo" : "Desactivado"}</span></td><td>${esc(u.creado)}</td><td><button class="btn-mini" type="button" data-uedit="${esc(u.usuario)}" title="Corregir nombre y DNI">\u270f\ufe0f Editar</button><button class="btn-mini" type="button" data-clave="${esc(u.usuario)}">Nueva contrase\u00f1a</button>${u.usuario !== YO.usuario ? `<button class="btn-mini ${u.activo ? "rojo" : ""}" type="button" data-act="${esc(u.usuario)}">${u.activo ? "Desactivar" : "Activar"}</button><button class="btn-mini rojo" type="button" data-udel="${esc(u.usuario)}" title="Eliminar el usuario">\ud83d\uddd1\ufe0f Eliminar</button>` : ""}</td></tr>`).join("")}</tbody></table>` : `<div class="vacio">Sin resultados de b\u00fasqueda.</div>`;
+  $$("#tUsuarios [data-uedit]").forEach(b => b.onclick = () => editarUsuario(b.dataset.uedit));
+  prepListaPersonalU();
   $$("#tUsuarios [data-clave]").forEach(b => b.onclick = async () => { const c = prompt(`Nueva contrase\u00f1a para ${b.dataset.clave} (m\u00ednimo 6 caracteres):`); if (!c) return;
     try { const r = await api("updateUser", { usuario: b.dataset.clave, clave: c }); toast(r.ok ? "Contrase\u00f1a cambiada" : r.error); } catch (e) { toast("No hay conexi\u00f3n con el servidor"); } });
   $$("#tUsuarios [data-udel]").forEach(b => b.onclick = async () => { const u = USERS.find(x => x.usuario === b.dataset.udel); if (!u) return;
@@ -603,6 +607,64 @@ function pintarUsuarios() {
     catch (e) { s.value = rolUsrOk(u.rol); toast("No hay conexi\u00f3n con el servidor"); } });
   $$("#tUsuarios [data-act]").forEach(b => b.onclick = async () => { const u = USERS.find(x => x.usuario === b.dataset.act); if (u.activo && !confirm(`\u00bfDesactivar a ${u.nombre}? Ya no podr\u00e1 ingresar al sistema.`)) return;
     try { const r = await api("updateUser", { usuario: u.usuario, activo: !u.activo }); if (!r.ok) return toast(r.error); await cargarTodo(); pintarUsuarios(); toast(u.activo ? "Usuario desactivado" : "Usuario activado"); } catch (e) { toast("No hay conexi\u00f3n con el servidor"); } });
+}
+/* ---------- editar usuario: corregir nombre y DNI ----------
+   El nombre del usuario es el que se usa en registros, informes y metas. Al corregirlo, el
+   servidor (Codigo.gs) cambia tambi\u00e9n el nombre en todo eso y en la lista de personal. */
+// Lista de nombres del personal para elegir (as\u00ed el nombre del usuario sale igual que en Personal)
+function prepListaPersonalU() {
+  let dl = $("#dlPersonalU"); if (!dl) { dl = document.createElement("datalist"); dl.id = "dlPersonalU"; document.body.append(dl); }
+  const n = $("#uNombre"); if (n && !n.getAttribute("list")) n.setAttribute("list", "dlPersonalU");
+  const llenar = () => { dl.innerHTML = [...new Set(INSP.filter(i => i.activo).map(i => i.nombre))].sort((a, b) => a.localeCompare(b, "es")).map(x => `<option value="${esc(x)}">`).join(""); };
+  if (INSP.length) llenar(); else if (!prepListaPersonalU._c) { prepListaPersonalU._c = 1; cargarInspectores().then(llenar).catch(() => {}); }
+}
+// Personas de la lista de personal con nombre parecido (KELLY = KELY, sin tildes, en cualquier orden)
+function personalParecido(nombre) {
+  const pal = s => sinTilde(s).replace(/[^A-Z ]/g, " ").split(" ").filter(w => w.length > 1).map(w => w.replace(/(.)\1+/g, "$1"));
+  const a = pal(nombre); if (a.length < 2) return [];
+  return [...new Set(INSP.filter(i => i.activo).map(i => i.nombre))].map(n => ({ n, c: pal(n).filter(w => a.includes(w)).length }))
+    .filter(o => o.c >= 2 && o.n !== normName(nombre)).sort((x, y) => y.c - x.c).slice(0, 3).map(o => o.n);
+}
+async function editarUsuario(usuario) {
+  const u = USERS.find(x => x.usuario === usuario); if (!u) return;
+  if (!INSP.length) { try { await cargarInspectores(); } catch (e) {} }
+  prepListaPersonalU();
+  $("#dlgT").textContent = "\u270f\ufe0f Editar usuario \u00ab" + u.usuario + "\u00bb";
+  $("#dlgB").innerHTML = `<form id="frmEdU" class="form-u" style="padding:16px;max-width:460px" autocomplete="off">
+    <label>Usuario (con el que ingresa)<input id="eUsuario" required autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(u.usuario)}"></label>
+    <label>Nombres y apellidos<input id="eNombre" required list="dlPersonalU" value="${esc(u.nombre)}"></label>
+    <div id="eHint" class="sub" style="margin:-2px 0 4px;line-height:1.6"></div>
+    <label>Doc. identidad (DNI)<input id="eDni" inputmode="numeric" maxlength="12" value="${esc(u.dni)}"></label>
+    <p class="sub" style="margin:2px 0 0">Si cambias el nombre, tambi\u00e9n se corrige en sus registros, informes, metas y en la lista de personal, para que todo siga sum\u00e1ndose junto.</p>
+    <p class="msg" id="eMsg" role="alert"></p>
+    <button class="btn-azul" type="submit" id="eBtn">Guardar cambios</button></form>`;
+  const inp = $("#eNombre"), hint = $("#eHint");
+  const pista = () => { const v = normName(inp.value); if (!v) { hint.innerHTML = ""; return; }
+    const of = oficialInsp(v);
+    if (of && of === v) { hint.innerHTML = `<span class="tag t-ok">\u2713 Igual que en la lista de personal</span>`; return; }
+    const sug = (of ? [of] : []).concat(personalParecido(v).filter(x => x !== of));
+    hint.innerHTML = sug.length ? `En la lista de personal figura como: ${sug.map(x => `<button type="button" class="btn-mini" data-usar="${esc(x)}">${esc(x)}</button>`).join("")} <small>(clic para usarlo)</small>`
+      : `<small>No est\u00e1 en la lista de personal con ese nombre.</small>`;
+    $$("#eHint [data-usar]").forEach(b => b.onclick = () => { inp.value = b.dataset.usar; pista(); }); };
+  inp.oninput = pista; pista();
+  $("#frmEdU").onsubmit = async e => { e.preventDefault(); const m = $("#eMsg"); m.className = "msg";
+    const nombre = normName(inp.value), dni = $("#eDni").value.trim(), nu = $("#eUsuario").value.trim().toLowerCase(), cambiaU = nu !== u.usuario;
+    if (!nombre) { m.textContent = "Escribe los nombres y apellidos."; return; }
+    if (!/^[a-z0-9._-]{3,40}$/.test(nu)) { m.textContent = "El usuario debe tener de 3 a 40 caracteres: letras, n\u00fameros, punto, guion (sin espacios)."; return; }
+    if (cambiaU && USERS.some(x => x.usuario === nu)) { m.textContent = "Ese usuario ya existe."; return; }
+    if (nombre === normName(u.nombre) && dni === String(u.dni || "") && !cambiaU) { $("#dlg").close(); return; }
+    if (cambiaU && !confirm(`\u00bfCambiar el usuario?\n\nDe:  ${u.usuario}\nA:   ${nu}\n\nDesde ahora deber\u00e1 ingresar con \u00ab${nu}\u00bb (la contrase\u00f1a no cambia). Av\u00edsale.`)) return;
+    if (nombre !== normName(u.nombre) && !confirm(`\u00bfCambiar el nombre?\n\nDe:  ${u.nombre}\nA:   ${nombre}\n\nSe corregir\u00e1 tambi\u00e9n en sus registros, informes y metas.`)) return;
+    $("#eBtn").disabled = true;
+    try { const r = await api("updateUser", Object.assign({ usuario: u.usuario, nombre, dni }, cambiaU ? { nuevoUsuario: nu } : {}));
+      if (!r.ok) { m.textContent = r.error; $("#eBtn").disabled = false; return; }
+      if (cambiaU && r.usuario !== nu) { m.textContent = "Falta actualizar el Codigo.gs en Apps Script para poder cambiar el usuario. El nombre y DNI s\u00ed se guardaron."; $("#eBtn").disabled = false; return; }
+      if (YO.usuario === u.usuario) { YO.nombre = nombre; if (cambiaU) YO.usuario = nu; try { localStorage.setItem(US, JSON.stringify({ usuario: YO.usuario, nombre: YO.nombre, rol: YO.rol })); } catch (x) {} }
+      const c = r.cambios, det = c ? [c.registros && `${c.registros} registro(s)`, c.informes && `${c.informes} informe(s)`, c.metas && `${c.metas} meta(s)`, c.personal && "lista de personal"].filter(Boolean) : [];
+      $("#dlg").close(); await cargarTodo(); if (INSP.length && c && c.personal) await cargarInspectores(); pintarUsuarios();
+      toast((cambiaU ? `Ahora ingresa con \u00ab${nu}\u00bb.` : "Usuario actualizado.") + (det.length ? ` Corregido tambi\u00e9n en: ${det.join(", ")}` : ""));
+    } catch (err) { m.textContent = "No hay conexi\u00f3n con el servidor."; $("#eBtn").disabled = false; } };
+  $("#dlg").showModal(); inp.focus();
 }
 async function crearUsuario(e) {
   e.preventDefault(); const msg = $("#uMsg"); msg.className = "msg"; msg.textContent = ""; const b = $("#uBtn"); b.disabled = true;

@@ -155,13 +155,73 @@ function crearUsuario_(p){
 function actualizarUsuario_(p){
   const r = buscarUsuario_(p.usuario); if (!r) return {ok:false, error:'No existe el usuario.'};
   const sh = hoja_('USUARIOS');
-  if (p.nombre != null && norm_(p.nombre)) sh.getRange(r.fila, 2).setValue(norm_(p.nombre));
+  const viejo = norm_(r.d[1]), nuevo = p.nombre != null ? norm_(p.nombre) : '';
+  if (p.nombre != null && !nuevo) return {ok:false, error:'Escribe los nombres y apellidos.'};
+  if (nuevo && nuevo !== viejo) {
+    const otro = filas_('USUARIOS').filter((x, i) => i + 2 !== r.fila && norm_(x[1]) === nuevo)[0];
+    if (otro) return {ok:false, error:'Ese nombre ya lo tiene el usuario \u00ab' + otro[0] + '\u00bb.'};
+  }
+  if (p.clave && String(p.clave).length < 6) return {ok:false, error:'La contrase\u00f1a debe tener al menos 6 caracteres.'};
+  const actual = String(r.d[0]), nu = p.nuevoUsuario != null ? String(p.nuevoUsuario).trim().toLowerCase() : '';
+  const cambiaU = nu && nu !== actual.toLowerCase();
+  if (cambiaU) {
+    if (!/^[a-z0-9._-]{3,40}$/.test(nu)) return {ok:false, error:'El usuario debe tener de 3 a 40 caracteres: letras, n\u00fameros, punto, guion.'};
+    if (buscarUsuario_(nu)) return {ok:false, error:'Ese usuario ya existe.'};
+  }
+  if (nuevo) sh.getRange(r.fila, 2).setValue(nuevo);
   if (p.dni != null) sh.getRange(r.fila, 3).setValue(String(p.dni).trim());
   if (p.rol) sh.getRange(r.fila, 4).setValue(rolUsr_(p.rol));
   if (p.activo != null) sh.getRange(r.fila, 5).setValue(p.activo ? 'SI' : 'NO');
-  if (p.clave) { if (String(p.clave).length < 6) return {ok:false, error:'La contrase\u00f1a debe tener al menos 6 caracteres.'};
-    const sal = Utilities.getUuid(); sh.getRange(r.fila, 6, 1, 2).setValues([[sal, hash_(sal, String(p.clave))]]); }
-  return {ok:true};
+  if (p.clave) { const sal = Utilities.getUuid(); sh.getRange(r.fila, 6, 1, 2).setValues([[sal, hash_(sal, String(p.clave))]]); }
+  const cambios = nuevo && nuevo !== viejo ? renombrarJefe_(actual, viejo, nuevo) : null;
+  if (cambiaU) cambiarLogin_(r.fila, actual, nu);
+  return {ok:true, cambios: cambios, usuario: cambiaU ? nu : actual};
+}
+// Cambia el usuario (con el que ingresa) en USUARIOS y en sus registros, informes y sesiones abiertas
+function cambiarLogin_(fila, viejo, nuevo){
+  const v = viejo.toLowerCase();
+  hoja_('USUARIOS').getRange(fila, 1).setValue(nuevo);
+  [['REGISTROS', 12], ['INFORMES', 18], ['SESIONES', 2]].forEach(o => {
+    const sh = hoja_(o[0]), lr = sh ? sh.getLastRow() : 0; if (lr < 2) return;
+    const rg = sh.getRange(2, o[1], lr - 1, 1), d = rg.getValues(); let n = 0;
+    d.forEach(x => { if (String(x[0]).toLowerCase() === v) { x[0] = nuevo; n++; } });
+    if (n) rg.setValues(d);
+  });
+}
+// Al corregir el nombre de un usuario, cambia tambi\u00e9n su nombre en sus registros, informes,
+// metas y en la lista de personal (brigada), para que todo siga sum\u00e1ndose junto.
+function renombrarJefe_(usuario, viejo, nuevo){
+  const u = usuario.toLowerCase(), c = {registros: 0, informes: 0, metas: 0, personal: 0};
+  const col = (hoja, desde, n) => { const sh = hoja_(hoja), lr = sh ? sh.getLastRow() : 0; return lr < 2 ? null : sh.getRange(2, desde, lr - 1, n); };
+  // REGISTROS: K = jefe de brigada, L = usuario
+  let rg = col('REGISTROS', 11, 2);
+  if (rg) { const v = rg.getValues(); let n = 0;
+    v.forEach(x => { const us = String(x[1] || '').toLowerCase(); if ((us === u || (!us && norm_(x[0]) === viejo)) && x[0] !== nuevo) { x[0] = nuevo; n++; } });
+    if (n) rg.setValues(v); c.registros = n; }
+  // INFORMES: D = DE (remitente), Q = jefe de brigada, R = usuario
+  rg = col('INFORMES', 4, 15);
+  if (rg) { const v = rg.getValues(); let n = 0;
+    v.forEach(x => { const us = String(x[14] || '').toLowerCase(), mio = us === u || (!us && norm_(x[13]) === viejo); if (!mio) return; let t = false;
+      if (norm_(x[13]) !== nuevo) { x[13] = nuevo; t = true; }
+      if (norm_(x[0]) === viejo) { x[0] = nuevo; t = true; }
+      if (t) n++; });
+    if (n) { const d = v.map(x => [x[0]]), q = v.map(x => [x[13]]); const sh = hoja_('INFORMES');
+      sh.getRange(2, 4, v.length, 1).setValues(d); sh.getRange(2, 17, v.length, 1).setValues(q); }
+    c.informes = n; }
+  // METAS: B = jefe de brigada
+  rg = col('METAS', 2, 1);
+  if (rg) { const v = rg.getValues(); let n = 0; v.forEach(x => { if (norm_(x[0]) === viejo) { x[0] = nuevo; n++; } }); if (n) rg.setValues(v); c.metas = n; }
+  // INSPECTORES (personal): A = nombre, C = alias, G = jefe de brigada al que pertenece
+  rg = col('INSPECTORES', 1, 7);
+  if (rg) { const v = rg.getValues(), kn = claveInsp_(nuevo); let n = 0;
+    const yaEsta = v.some(x => norm_(x[0]) !== viejo && claveInsp_(x[0]) === kn);
+    v.forEach(x => { let t = false;
+      if (norm_(x[6]) === viejo) { x[6] = nuevo; t = true; }
+      if (norm_(x[0]) === viejo && !yaEsta) { x[0] = nuevo; const al = String(x[2] || '').split('|').map(norm_).filter(String); if (al.indexOf(viejo) < 0) al.push(viejo); x[2] = al.join(' | '); t = true; }
+      if (t) n++; });
+    if (n) { const sh = hoja_('INSPECTORES'); sh.getRange(2, 1, v.length, 1).setValues(v.map(x => [x[0]])); sh.getRange(2, 3, v.length, 1).setValues(v.map(x => [x[2]])); sh.getRange(2, 7, v.length, 1).setValues(v.map(x => [x[6]])); }
+    c.personal = n; }
+  return c;
 }
 // Elimina un usuario (sus registros e informes se conservan con su nombre)
 function eliminarUsuario_(s, usuario){
